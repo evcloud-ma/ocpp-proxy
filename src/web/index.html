@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OCPP Proxy — start your EV charger without the card</title>
+<meta name="description" content="A proxy between your chargers and your OCPP provider. Save your card UIDs, start sessions from a web page and keep a record of every tag on every charger.">
+<link rel="canonical" href="https://ocpp.aymane.xyz/">
+<meta property="og:title" content="OCPP Proxy — start your EV charger without the card">
+<meta property="og:description" content="Save your card UIDs, start sessions from a web page and keep a record of every tag on every charger.">
+<meta property="og:type" content="website"><meta property="og:url" content="https://ocpp.aymane.xyz/">
+<meta name="theme-color" content="#f3f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#071a15" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="OCPP Proxy">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/img/logo.svg?v=2" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png?v=2">
+<link rel="preload" href="/fonts/ibm-plex-sans.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap bar">
+  <a class="brand" href="/"><svg viewBox="0 0 100 100" width="28" height="28" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#03d683"/><path d="M42 19h16M44.5 20v15.2A22.5 22.5 0 1 0 67.5 71M55.5 20v15.2A22.5 22.5 0 0 1 67.5 43" fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" /><path d="M12 57h15M66 57h22" stroke="#fff" stroke-width="6" stroke-linecap="round" /><circle cx="12.5" cy="57" r="6.5" fill="#fff" /><circle cx="87.5" cy="57" r="6.5" fill="#fff" /><path d="M52.5 41.5 39 60.5h7.8L43.5 74 56.5 55h-7.8z" fill="#fff" /></svg><span>OCPP Proxy</span></a>
+  <nav class="nav" id="nav" aria-label="Main"><a href="/#routing">How a tap is handled</a><a href="/#records">Records</a><a href="/#connect">Connect a charger</a></nav>
+  <div class="tools">
+    <button class="icon-btn theme-toggle" id="theme-toggle" type="button" aria-label="Switch between light and dark">
+      <svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 13.5A8.5 8.5 0 1 1 10.5 3.5a6.5 6.5 0 0 0 10 10z"/></svg>
+      <svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>
+    </button>
+    <a class="btn btn-primary btn-sm" href="/app">Sign in</a>
+    <button class="icon-btn menu-btn" id="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </div>
+</div></header>
+<main id="main">
+<section class="hero"><div class="wrap hero-grid">
+  <div>
+    <h1>Start your charger <b>and leave the card at home.</b></h1>
+    <p class="lead">OCPP Proxy sits between your charging stations and the backend they already use. Save your card numbers once, then start a session from your phone. Every other card keeps working as before.</p>
+    <div class="btn-row"><a class="btn btn-primary" href="/app">Open the dashboard</a><a class="btn btn-secondary" href="/app/register">I have an invite</a></div>
+  </div>
+  <figure class="anim-fig anim-charge">
+    <div class="anim anim-both" role="img" aria-label="An electric car drives up to a station, a card is recognised and the car charges.">
+      <svg class="ch-svg" viewBox="-185 -140 500 365" aria-hidden="true" focusable="false"><defs><radialGradient id="bo-g1" gradientUnits="userSpaceOnUse" cx="75" cy="78" r="240"><stop offset=".42" stop-color="#fff"/><stop offset="1" stop-color="#000"/></radialGradient><linearGradient id="bo-g2" gradientUnits="userSpaceOnUse" x1="-185" y1="-112" x2="-25" y2="-20"><stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient><mask id="bo-fade" maskUnits="userSpaceOnUse" x="-185" y="-140" width="500" height="365"><rect x="-185" y="-140" width="500" height="365" fill="url(#bo-g1)"/><rect x="-185" y="-140" width="500" height="365" fill="url(#bo-g2)"/></mask></defs><g mask="url(#bo-fade)"><path class="ch-ground" d="M-433 -310L304.8 116L131.6 216L-606.2 -210Z"/><path class="ch-line" d="M10.4 -10L195.7 97"/><path class="ch-line" d="M-79.7 42L105.7 149"/><path class="ch-line" d="M195.7 97L105.7 149"/><g class="ch-car"><path class="ch-shadow" d="M15.6 7L174.9 99L106.7 138.4L-52.7 46.4Z"/><path class="ch-paint" d="M17.3 -24L32.9 -20.2L-29.4 15.8L-45 12Z"/><path class="ch-glass" d="M32.9 -20.2L53.7 -27L-8.7 9L-29.4 15.8Z"/><path class="ch-paint" d="M53.7 -27L110.8 6L48.5 42L-8.7 9Z"/><path class="ch-glass" d="M110.8 6L136.8 41L74.5 77L48.5 42Z"/><path class="ch-paint" d="M136.8 41L166.3 63.2L103.9 99.2L74.5 77Z"/><path class="ch-paint" d="M166.3 63.2L169.7 76L107.4 112L103.9 99.2Z"/><path class="ch-sh2" d="M166.3 63.2L169.7 76L107.4 112L103.9 99.2Z"/><path class="ch-dark" d="M169.7 76L169.7 86L107.4 122L107.4 112Z"/><path class="ch-lamp" d="M162.5 67L147.6 75.6L150.3 84.8L165.2 76.2Z"/><path class="ch-lamp" d="M123.3 89.6L108.4 98.2L111.2 107.4L126.1 98.8Z"/><path class="ch-paint" d="M-45 34L-45 12L-29.4 15.8L-8.7 9L48.5 42L74.5 77L103.9 99.2L107.4 112L107.4 122Z"/><path class="ch-sh1" d="M-45 34L-45 12L-29.4 15.8L-8.7 9L48.5 42L74.5 77L103.9 99.2L107.4 112L107.4 122Z"/><path class="ch-glass" d="M-19.1 20.2L-5.2 14.2L45.7 43.6L65.8 69.2Z"/><path class="ch-paint" d="M20.8 44L20.8 28L24.2 30L24.2 46Z"/><path class="ch-sh1" d="M20.8 44L20.8 28L24.2 30L24.2 46Z"/><path class="ch-tyre" d="M-3.8 56.6L-4.4 52.1L-6.1 47.3L-8.7 42.8L-11.9 39L-15.6 36.2L-19.2 34.8L-22.5 34.8L-25.1 36.3L-26.8 39.1L-27.4 43L-26.8 47.5L-25.1 52.3L-22.5 56.8L-19.2 60.6L-15.6 63.4L-11.9 64.8L-8.7 64.8L-6.1 63.3L-4.4 60.5Z"/><path class="ch-hub" d="M-10 53L-10.3 50.9L-11.1 48.6L-12.3 46.5L-13.9 44.7L-15.6 43.4L-17.3 42.7L-18.8 42.7L-20.1 43.4L-20.9 44.8L-21.1 46.6L-20.9 48.7L-20.1 51L-18.8 53.1L-17.3 54.9L-15.6 56.2L-13.9 56.9L-12.3 56.9L-11.1 56.2L-10.3 54.8Z"/><path class="ch-tyre" d="M89.7 110.6L89.1 106.1L87.5 101.3L84.9 96.8L81.6 93L77.9 90.2L74.3 88.8L71 88.8L68.4 90.3L66.7 93.1L66.2 97L66.7 101.5L68.4 106.3L71 110.8L74.3 114.6L77.9 117.4L81.6 118.8L84.9 118.8L87.5 117.3L89.1 114.5Z"/><path class="ch-hub" d="M83.5 107L83.2 104.9L82.4 102.6L81.2 100.5L79.7 98.7L77.9 97.4L76.2 96.7L74.7 96.7L73.5 97.4L72.7 98.8L72.4 100.6L72.7 102.7L73.5 105L74.7 107.1L76.2 108.9L77.9 110.2L79.7 110.9L81.2 110.9L82.4 110.2L83.2 108.8Z"/><path class="ch-dark" d="M141.3 81.6L133 86.4L134.4 92.8L142.7 88Z"/></g><path class="ch-st-base" d="M169.7 116.8L194 130.8L169.7 144.8L145.5 130.8Z"/><path class="ch-st-base" d="M194 134L169.7 148L169.7 144.8L194 130.8Z"/><path class="ch-st-base" d="M145.5 134L169.7 148L169.7 144.8L145.5 130.8Z"/><path class="ch-st-top" d="M169.7 50L187.1 60L169.7 70L152.4 60Z"/><path class="ch-st-x" d="M187.1 130.8L169.7 140.8L169.7 70L187.1 60Z"/><path class="ch-st-y" d="M152.4 130.8L169.7 140.8L169.7 70L152.4 60Z"/><path class="ch-accent" d="M169.7 46L187.1 56L169.7 66L152.4 56Z"/><path class="ch-accent" d="M187.1 60L169.7 70L169.7 66L187.1 56Z"/><path class="ch-accent" d="M152.4 60L169.7 70L169.7 66L152.4 56Z"/><path class="ch-sh2" d="M187.1 60L169.7 70L169.7 66L187.1 56Z"/><path class="ch-sh1" d="M152.4 60L169.7 70L169.7 66L152.4 56Z"/><path class="ch-screen" d="M154.8 84.2L167.3 91.4L167.3 73.8L154.8 66.6Z"/><path class="ch-led" d="M156.9 76.6L165.2 81.4L165.2 78.2L156.9 73.4Z"/><path class="ch-dark" d="M156.9 97.4L165.2 102.2L165.2 94.2L156.9 89.4Z"/><path class="ch-dark" d="M157.6 117L164.5 121L164.5 109L157.6 105Z"/><path class="ch-led" d="M179.8 126.2L177 127.8L177 71.8L179.8 70.2Z"/><path class="ch-cable" pathLength="1" d="M161.1 114.2Q97 144 138.2 87.8"/><path class="ch-flow" pathLength="1" d="M161.1 114.2Q97 144 138.2 87.8"/></g><g transform="translate(160 84)"><g class="bo-card"><g class="ch-unflip"><g transform="rotate(-12) scale(1.5)"><path d="M4 0H42a4 4 0 0 1 4 4V26a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4z" fill="#0d1f1a" stroke="#4d625b"/><circle cx="11" cy="10" r="6" class="i-b"/><path d="M11.72 7.48l-2.04 3h1.32l-0.6000000000000001 2.2800000000000002l2.16 -3.12h-1.32z" fill="#fff"/><path d="M7 22h20" stroke="#8fa39b" stroke-width="2.5" stroke-linecap="round"/></g></g></g></g></svg>
+      <p class="bo-tag bo-driver" aria-hidden="true"><span>Your card</span>Recognised, session started</p>
+      <p class="bo-tag bo-operator" aria-hidden="true"><span>Someone else’s card</span>Passed on to your provider</p>
+    </div>
+  </figure>
+</div></section>
+
+<section class="section" id="routing"><div class="wrap split">
+  <header><h2>What happens to a card</h2><p>The proxy only steps in for cards you saved. You decide for each one.</p></header>
+  <div class="table-wrap"><table class="stack-sm">
+    <thead><tr><th scope="col">Card</th><th scope="col">Who decides</th><th scope="col">What you get</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Saved, local</th><td>This app</td><td>Starts at once, with your own price if you set one. It works even when your provider is down.</td></tr>
+      <tr><th scope="row">Saved, for the provider</th><td>Your provider</td><td>Start it from the dashboard and your provider sees a normal tap on the station.</td></tr>
+      <tr><th scope="row">Unknown</th><td>Your provider</td><td>Messages pass through unchanged, both ways. The session still appears in your history.</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section class="section tint" id="records"><div class="wrap split">
+  <header><h2>A record for every tag on every charger</h2><p>Enough detail to settle who charged what, and where.</p></header>
+  <dl class="defs">
+    <div><dt>Energy, time and price</dt><dd>Prices per kWh, per hour, per session and for idle time, by time of day if you want, using the OCPI tariff structure.</dd></div>
+    <div><dt>CSV and PDF</dt><dd>Filter by period, charger, tag and type, then export exactly what you see.</dd></div>
+    <div><dt>Every OCPP message</dt><dd>Read what the station and the provider told each other, live or up to 90 days back.</dd></div>
+    <div><dt>An email when it matters</dt><dd>For example when a station goes silent for five minutes in the middle of a session.</dd></div>
+  </dl>
+</div></section>
+
+<section class="section"><div class="wrap hero-grid">
+  <div><h2>The tap, without the walk</h2><p class="lead gap-top">Choose the charger, choose the tag, press start. The station receives the same card number it would have read itself.</p></div>
+  <figure class="anim-fig anim-tap"><div class="anim" role="img" aria-label="A charging card is held against a station and charging starts."><svg class="tp-svg" viewBox="0 14 360 250" aria-hidden="true" focusable="false"><defs><linearGradient id="tp-g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="360" y2="0"><stop offset="0" stop-color="#000"/><stop offset=".3" stop-color="#fff"/><stop offset=".7" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient><mask id="tp-fade" maskUnits="userSpaceOnUse" x="0" y="0" width="360" height="270"><rect width="360" height="270" fill="url(#tp-g)"/></mask></defs><g mask="url(#tp-fade)"><path class="tp-ground" d="M0 250H360"/><g class="tp-s tp-s1"><g transform="translate(95 0)"><rect class="tp-st" x="79" y="158" width="12" height="92"/><path class="tp-d" d="M66 250h38"/><rect class="tp-st" x="53" y="66" width="64" height="96" rx="17"/><rect class="tp-scr" x="69" y="80" width="32" height="22" rx="5"/><circle class="tp-d" cx="85" cy="133" r="13"/><circle class="tp-d" cx="85" cy="133" r="6"/><circle class="tp-ring" cx="100" cy="104" r="7"/><g class="tp-ok"><circle cx="117" cy="70" r="11" fill="var(--brand)"/><path d="M112 70l3.5 3.7l6.5-7.2" fill="none" stroke="#072019" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g></g></g><g class="tp-s tp-s2"><g transform="translate(-55 0)"><path class="tp-d" d="M186 176C172 214 184 240 198 245M284 176C298 214 286 240 272 245"/><rect class="tp-st" x="180" y="148" width="12" height="28" rx="3"/><rect class="tp-st" x="278" y="148" width="12" height="28" rx="3"/><path class="tp-st" d="M192 250V92a30 30 0 0 1 30-30h26a30 30 0 0 1 30 30V250z"/><rect class="tp-scr" x="211" y="90" width="48" height="36" rx="3"/><rect class="tp-d" x="223" y="140" width="24" height="16" rx="3"/><path class="tp-d" d="M205 200h60M205 212h60"/><circle class="tp-ring" cx="247" cy="148" r="7"/><g class="tp-ok"><circle cx="276" cy="70" r="11" fill="var(--brand)"/><path d="M271 70l3.5 3.7l6.5-7.2" fill="none" stroke="#072019" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g></g></g><g class="tp-s tp-s3"><g transform="translate(-215 0)"><path class="tp-d" d="M395 44V28H452M395 28H338M452 28C472 88 448 146 428 172M338 28C318 88 342 146 362 172"/><rect class="tp-st" x="421" y="166" width="11" height="26" rx="3"/><rect class="tp-st" x="358" y="166" width="11" height="26" rx="3"/><rect class="tp-st" x="369" y="44" width="52" height="206" rx="3"/><rect class="tp-scr" x="378" y="58" width="34" height="72" rx="2"/><circle class="tp-d" cx="395" cy="147" r="7"/><path class="tp-d" d="M380 228h30"/><circle class="tp-ring" cx="410" cy="147" r="7"/><g class="tp-ok"><circle cx="421" cy="48" r="11" fill="var(--brand)"/><path d="M416 48l3.5 3.7l6.5-7.2" fill="none" stroke="#072019" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g></g></g><g class="tp-s tp-s4"><g transform="translate(-370 0)"><path class="tp-d" d="M602 150C620 200 608 236 590 245"/><rect class="tp-st" x="596" y="122" width="12" height="28" rx="3"/><rect class="tp-st" x="504" y="58" width="92" height="192" rx="11"/><rect class="tp-band" x="512" y="70" width="6" height="168" rx="3"/><rect class="tp-scr" x="530" y="76" width="54" height="82" rx="3"/><rect class="tp-d" x="545" y="168" width="24" height="16" rx="3"/><path class="tp-d" d="M530 226h54"/><circle class="tp-ring" cx="569" cy="176" r="7"/><g class="tp-ok"><circle cx="594" cy="64" r="11" fill="var(--brand)"/><path d="M589 64l3.5 3.7l6.5-7.2" fill="none" stroke="#072019" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g></g></g></g><g class="tp-card"><g transform="rotate(-10) scale(1.5)"><path d="M4 0H42a4 4 0 0 1 4 4V26a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4z" fill="#0d1f1a" stroke="#4d625b"/><circle cx="11" cy="10" r="6" class="i-b"/><path d="M11.72 7.48l-2.04 3h1.32l-0.6000000000000001 2.2800000000000002l2.16 -3.12h-1.32z" fill="#fff"/><path d="M7 22h20" stroke="#8fa39b" stroke-width="2.5" stroke-linecap="round"/></g></g></svg></div></figure>
+</div></section>
+
+<section class="section" id="connect"><div class="wrap split">
+  <header><h2>Connect a charger</h2><p>Any station that speaks OCPP 1.6J over WebSocket.</p></header>
+  <ol class="steps">
+    <li><div><h3>Choose your address name</h3><p>You pick it when you sign up. It keeps your chargers apart from everyone else’s, even if two have the same ID.</p></div></li>
+    <li><div><h3>Enter the address in the station</h3><p>Use it as the central system URL. Older stations without TLS can use <code>ws://</code>.</p><span class="cmd">wss://ocpp.aymane.xyz/ws/<em>your-name</em>/<em>charger-id</em></span></div></li>
+    <li><div><h3>Add your provider, if you have one</h3><p>The proxy connects to it with the ID and password your station used before.</p></div></li>
+  </ol>
+</div></section>
+
+<section class="section tint"><div class="wrap closing">
+  <div><h2>By invitation</h2><p>This is a small experiment run for friends of evcloud.ma. If you were given an invite code, you can create your account now.</p></div>
+  <a class="btn btn-primary" href="/app/register">Create an account</a>
+</div></section>
+</main>
+<footer class="site-footer"><div class="wrap">
+  <p>OCPP Proxy is an experiment by <a class="link" href="https://evcloud.ma">evcloud.ma</a>, where the same ideas become charging software for operators and drivers in Morocco.</p>
+  <div class="foot-base"><span>evcloud.ma</span><span>OCPP 1.6J</span></div>
+</div></footer>
+<script type="module" src="/site.ts"></script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+const env = process.env;
+
+function required(name: string): string {
+  const v = env[name];
+  if (!v) { console.error(`Missing environment variable ${name}`); process.exit(1); }
+  return v;
+}
+
+export const config = {
+  port: Number(env.PORT ?? 3000),
+  databaseUrl: required('DATABASE_URL'),
+  /** 32+ random characters. Encrypts provider passwords and TOTP secrets. */
+  appSecret: required('APP_SECRET'),
+  publicUrl: (env.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
+  smtp: {
+    host: env.SMTP_HOST ?? '',
+    port: Number(env.SMTP_PORT ?? 465),
+    user: env.SMTP_USER ?? '',
+    pass: env.SMTP_PASS ?? '',
+    from: env.SMTP_FROM ?? 'OCPP Proxy <noreply@ocpp.aymane.xyz>',
+  },
+  /** Only for tests and local development: lets a provider URL point to a private address. */
+  allowPrivateProviders: env.ALLOW_PRIVATE_PROVIDERS === 'true',
+  logRetentionDays: Number(env.LOG_RETENTION_DAYS ?? 90),
+  heartbeatRetentionDays: Number(env.HEARTBEAT_RETENTION_DAYS ?? 7),
+  ocpp: {
+    pingMs: Number(env.OCPP_PING_MS ?? 30_000),
+    deadMs: Number(env.OCPP_DEAD_MS ?? 90_000),
+    /** How long the provider may take to answer a charger's message. */
+    providerTimeoutMs: Number(env.OCPP_PROVIDER_TIMEOUT_MS ?? 20_000),
+    providerConnectMs: Number(env.OCPP_PROVIDER_CONNECT_MS ?? 10_000),
+    providerRetryMs: Number(env.OCPP_PROVIDER_RETRY_MS ?? 5_000),
+    chargerTimeoutMs: Number(env.OCPP_CHARGER_TIMEOUT_MS ?? 45_000),
+    /** How long after a connection the charger is asked what it supports. */
+    discoverMs: Number(env.OCPP_DISCOVER_MS ?? 5_000),
+    resumeMs: Number(env.OCPP_RESUME_MS ?? 15_000),
+    reportMs: Number(env.OCPP_REPORT_MS ?? 2_000),
+    heartbeatSeconds: 300,
+  },
+  jobs: {
+    everyMs: Number(env.JOBS_EVERY_MS ?? 30_000),
+    offlineAlertSeconds: Number(env.OFFLINE_ALERT_SECONDS ?? 300),
+    staleSessionSeconds: Number(env.STALE_SESSION_SECONDS ?? 600),
+  },
+};
+
+if (config.appSecret.length < 32) { console.error('APP_SECRET must have at least 32 characters'); process.exit(1); }
