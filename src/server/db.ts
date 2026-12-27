@@ -154,6 +154,10 @@ alter table provider_queue add column next_at timestamptz not null default now()
 alter table samples add column flag smallint not null default 0;
 -- The meter values as the charger reported them, kept when others are used. readings_rev grows whenever a flag changes.
 alter table sessions add column reported_start numeric, add column reported_stop numeric, add column reviewed_at timestamptz, add column readings_rev int not null default 0;
+`, `
+-- Facts about this server. backup_at is written by the backup container after each good dump.
+create table server_state (key text primary key, at timestamptz not null default now());
+insert into server_state (key) values ('backup_at');
 `];
 
 export async function migrate() {

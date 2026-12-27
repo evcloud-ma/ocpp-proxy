@@ -19,6 +19,8 @@ export const config = {
     pass: env.SMTP_PASS ?? '',
     from: env.SMTP_FROM ?? 'OCPP Proxy <noreply@ocpp.aymane.xyz>',
   },
+  /** Who hears about problems of the server itself. Empty: the oldest account. */
+  adminEmail: env.ADMIN_EMAIL ?? '',
   /** Only for tests and local development: lets a provider URL point to a private address. */
   allowPrivateProviders: env.ALLOW_PRIVATE_PROVIDERS === 'true',
   logRetentionDays: Number(env.LOG_RETENTION_DAYS ?? 90),
@@ -46,6 +48,7 @@ export const config = {
   readingSlackWh: Number(env.READING_SLACK_WH ?? 1500),
   jobs: {
     everyMs: Number(env.JOBS_EVERY_MS ?? 30_000),
+    hourlyMs: Number(env.JOBS_HOURLY_MS ?? 3600_000),
     offlineAlertSeconds: Number(env.OFFLINE_ALERT_SECONDS ?? 300),
     staleSessionSeconds: Number(env.STALE_SESSION_SECONDS ?? 600),
   },

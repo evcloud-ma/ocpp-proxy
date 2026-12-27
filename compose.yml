@@ -36,7 +36,8 @@ services:
     oom_score_adj: -500
     logging: *logs
 
-  # A compressed database dump every night, kept for 14 days in ./backups
+  # A compressed database dump every day in ./backups. Dumps older than 14 days go, but only after a new one worked.
+  # The app sends an email when there has been no good dump for a day and a half.
   backup:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -46,10 +47,16 @@ services:
       - |
         trap 'exit 0' TERM
         while true; do
-          f=/backups/ocpp-$$(date +%F).dump
-          if pg_dump -Fc --exclude-table-data='heartbeat_log*' -f $$f.tmp; then mv $$f.tmp $$f; else echo "Backup failed"; rm -f $$f.tmp; fi
-          find /backups -name 'ocpp-*.dump' -mtime +14 -delete
-          sleep 86400 & wait $$!
+          until pg_isready -q; do sleep 5 & wait $$!; done
+          f=/backups/ocpp-$$(date +%F).dump; pause=900
+          if pg_dump -Fc --exclude-table-data='heartbeat_log*' -f $$f.tmp && mv $$f.tmp $$f; then
+            pause=86400
+            psql -q -c "insert into server_state (key) values ('backup_at') on conflict (key) do update set at = now()" || echo "Could not record the backup"
+            find /backups -name 'ocpp-*.dump' -mtime +14 -delete
+          else
+            echo "Backup failed, trying again in 15 minutes"; rm -f $$f.tmp
+          fi
+          sleep $$pause & wait $$!
         done
     volumes: ["./backups:/backups"]
     depends_on:

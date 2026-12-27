@@ -1,5 +1,6 @@
 import { config } from './config.ts';
 import { maintainLogPartitions, sql } from './db.ts';
+import { sendMail } from './mail.ts';
 import { notify } from './notify.ts';
 import { linkOf, tickAll } from './ocpp/gateway.ts';
 import { closeSession, type Session } from './ocpp/sessions.ts';
@@ -31,6 +32,16 @@ export async function runJobs() {
   await tickAll();
 }
 
+/** Tells whoever runs the server, once a day, that there is no recent backup. */
+async function checkBackups() {
+  const [late] = await sql`select at from server_state where key = 'backup_at' and at < now() - interval '36 hours' and not exists (select 1 from server_state where key = 'backup_alert_at' and at > now() - interval '24 hours')`;
+  if (!late) return;
+  await sql`insert into server_state (key) values ('backup_alert_at') on conflict (key) do update set at = now()`;
+  const to = config.adminEmail || (await sql`select email from users order by id limit 1`)[0]?.email;
+  console.error(`No good backup since ${late.at.toISOString()}`);
+  if (to) await sendMail(to, { subject: 'The backup of OCPP Proxy does not work', lines: [`The last good backup of the database is from ${late.at.toISOString().slice(0, 16).replace('T', ' ')} UTC. A new one should be made every day.`, 'Look at the messages of the backup container on the server (docker compose logs backup), and check that the disk is not full.'] });
+}
+
 export function startJobs() {
   let busy = false;
   const every = setInterval(async () => {
@@ -44,7 +55,8 @@ export function startJobs() {
       await sql`delete from auth_sessions where expires_at < now()`;
       await sql`delete from password_resets where expires_at < now()`;
       await sql`delete from pending_chargers where last_at < now() - interval '7 days'`;
+      await checkBackups();
     } catch (e) { console.error('Hourly jobs:', e); }
-  }, 3600_000);
+  }, config.jobs.hourlyMs);
   return () => { clearInterval(every); clearInterval(hourly); };
 }

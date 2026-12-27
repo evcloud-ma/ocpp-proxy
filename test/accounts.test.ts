@@ -101,3 +101,12 @@ test('with another APP_SECRET, two-factor users still get in with a recovery cod
     assert.equal(await enter(code(secret)), 401); assert.equal(await enter(recovery[0]), 200); assert.equal(await enter(recovery[0]), 401);
   } finally { await own.stop(); }
 });
+
+test('whoever runs the server hears once that backups stopped', async () => {
+  let name = '';
+  const own = await new App().start({ SMTP_HOST: '127.0.0.1', SMTP_PORT: String(mail.port), JOBS_HOURLY_MS: '150' }), heard = () => mailsTo(name).filter((m) => m.includes('backup')).length;
+  try {
+    ({ name } = await own.user()); await sleep(500); assert.equal(heard(), 0);
+    await own.sql`update server_state set at = now() - interval '2 days'`; await until(() => heard() === 1, 'the email'); await sleep(600); assert.equal(heard(), 1);
+  } finally { await own.stop(); }
+});
