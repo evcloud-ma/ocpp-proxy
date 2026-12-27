@@ -183,3 +183,9 @@ test('without the meter, the cars share the safe current', () => {
   const step = (safe_a: number) => new Balancer({ safe_a, limits: [quarter()] }).step({ t: T0 + 100_000, total_w: 0, meter_t: T0, peak_w: 0, volts: 230, cars: [1, 2].map((id) => ({ id, phases: 1 as const, max_a: 16, w: null, at: 0, limit: 10 })) }).map((d) => d.limit).sort((a, b) => a - b);
   assert.deepEqual([step(6), step(14), step(0)], [[0, 6], [7, 7], [0, 0]]);
 });
+
+test('each charger counts with the voltage of its own phase', () => {
+  // 2,400 W is 10 A at 240 V, but 11 A at 210 V. Three phases use the average.
+  const limit = (volts: number | number[], phases: 1 | 3, phase?: 1 | 2 | 3) => new Balancer({ limits: [{ w: phases * 2400, minutes: 0 }], margin_w: 0, start_s: 0 }).step({ t: T0, total_w: 0, meter_t: T0, peak_w: 0, volts, cars: [{ id: 1, phases, phase, max_a: 32, w: 0, at: 0 }] })[0]!.limit;
+  assert.deepEqual([limit([240, 210, 240], 1, 1), limit([240, 210, 240], 1, 2), limit([240, 210, 240], 1), limit([240, 210, 240], 3), limit([240], 1, 2), limit(210, 1, 1)], [10, 11, 10, 10, 10, 11]);
+});

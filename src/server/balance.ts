@@ -52,7 +52,7 @@ export interface Input {
   total_w: number; meter_t: number; // the whole home including the cars, below zero when it feeds in
   amps?: number[]; // of each phase
   peak_w: number; // the highest peak of this month so far
-  volts: number;
+  volts: number | number[]; // one for all phases, or that of each phase
   cars: Car[]; // those with a session. One that is missing has left
   orders?: Limit[]; // limits that come and go
 }
@@ -62,6 +62,11 @@ const FOLLOWS = 10_000;
 const SPARE = 0.85, HUNGRY = 0.9;
 export type Reason = 'start' | 'room' | 'busy' | 'pause' | 'turn' | 'not-allowed' | 'no-meter';
 export interface Decision { id: number; limit: number; reason: Reason }
+
+/** The voltage of a phase, 0 being the first. Without a phase, the average. */
+const volt = (i: Input, phase?: number) => (typeof i.volts === 'number' ? i.volts : (phase === undefined ? undefined : i.volts[phase]) ?? i.volts.reduce((a, b) => a + b, 0) / i.volts.length);
+/** The power of a car for each amp. */
+const perAmp = (i: Input, c: Car) => (c.phases === 3 ? 3 * volt(i) : volt(i, (c.phase ?? 1) - 1));
 
 const minutes = (x: string) => Number(x.slice(0, 2)) * 60 + Number(x.slice(3, 5)), DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 /** Tells whether a moment is within any of the hours, on the clock of the home. */
@@ -180,7 +185,7 @@ export class Balancer {
     for (const c of i.cars) {
       let s = this.cars.get(c.id);
       if (!s) this.cars.set(c.id, (s = { limit: c.limit ?? 0, changed: -Infinity, began: i.t, takes: 1, cap: Infinity, got: level, w: 0 }));
-      const offered = s.limit * i.volts * c.phases, known = c.w !== null && c.at >= s.changed + this.rules.settle_s * 1000;
+      const offered = s.limit * perAmp(i, c), known = c.w !== null && c.at >= s.changed + this.rules.settle_s * 1000;
       if (known && offered && !c.idle) {
         s.takes = Math.min(1, Math.max(0, c.w! / offered));
         if (s.takes < SPARE) s.cap = Math.ceil((s.takes * s.limit) / SPARE); else if (s.takes > HUNGRY) s.cap = Infinity;
@@ -200,11 +205,11 @@ export class Balancer {
       const room = (share: number, c?: Car) => (l.peak && share > 1 ? Math.max(this.room(l, i, target, house, 1, c), this.room(l, i, low, house, share, c)) : this.room(l, i, target, house, share, c));
       const most = Math.max(target, total > 1 && !hard(l) ? low + ((total - 1) * this.available(l, i, low, house)) / (l.minutes * 60 || 1) : 0);
       // What a car may take is given for the nominal voltage: 4.2 kW has to leave 6 A on three phases.
-      return { room, per: (c) => (l.of === 'car' ? 230 : i.volts) * c.phases, hard: hard(l), urgent: !l.minutes || this.ends(l, i) > most };
+      return { room, per: (c) => (l.of === 'car' ? 230 * c.phases : perAmp(i, c)), hard: hard(l), urgent: !l.minutes || this.ends(l, i) > most };
     });
     if (r.fuse_a !== null) i.amps!.forEach((a, k) => {
-      const on = (c: Car) => c.phases === 3 || (c.phase ?? 1) === k + 1, cars = i.cars.filter(on).reduce((n, c) => n + this.cars.get(c.id)!.w / (i.volts * c.phases), 0);
-      const left = r.fuse_a! - r.margin_w / i.volts - (a - cars);
+      const on = (c: Car) => c.phases === 3 || (c.phase ?? 1) === k + 1, cars = i.cars.filter(on).reduce((n, c) => n + this.cars.get(c.id)!.w / perAmp(i, c), 0);
+      const left = r.fuse_a! - r.margin_w / volt(i, k) - (a - cars);
       out.push({ room: (share) => Math.max(0, left) * share + Math.min(0, left), per: (c) => (on(c) ? 1 : 0), hard: true, urgent: true });
     });
     return out;

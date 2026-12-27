@@ -52,8 +52,8 @@ on, on the Grids page.
 - The app sends a `ChargePointMaxProfile`, so the owner's and the provider's limits still count. A charger that refuses or
   ignores it gets the limit of its running session changed instead. When balancing is turned off, the profile is removed.
 - The meter's readings come in over the API and are not stored: `POST /api/grids/<id>/meter` with
-  `{"total_w": 1840, "peak_w": 2992, "volts": 231, "amps": [6.1, 0.4, 1.5], "orders": [{"w": 4200, "minutes": 0, "of": "car"}]}`.
-  Only `total_w` is required, and it is negative when the home feeds in. Orders are extra limits that last as long as they are sent.
+  `{"total_w": 1840, "peak_w": 2992, "volts": [231, 229, 233], "amps": [6.1, 0.4, 1.5], "orders": [{"w": 4200, "minutes": 0, "of": "car"}]}`.
+  Only `total_w` is required, and it is negative when the home feeds in. `volts` can also be one number for all phases. Orders are extra limits that last as long as they are sent.
   Without readings for a minute, charging falls back to a safe current.
 - `meter/` is a small container for at home that sends these readings from Home Assistant.
 - When a charger loses its connection during a session, it keeps the last limit it got. Its owner gets an email after 2 minutes
