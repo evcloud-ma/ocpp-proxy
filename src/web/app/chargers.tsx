@@ -65,7 +65,7 @@ export function ChargerForm({ c, identity, onClose, saved }: { c?: Any; identity
 }
 
 export function Chargers({ me }: { me: Any }) {
-  const { data, error, reload } = useData('/overview', ['charger', 'session', 'pending']), active = useLive(data?.active);
+  const { data, error, reload } = useData('/overview', ['charger', 'session', 'pending', 'grid']), active = useLive(data?.active);
   const [dialog, setDialog] = useState<Any | null>(null);
   if (!data) return <Loading error={error} />;
   const close = () => setDialog(null);
@@ -108,7 +108,7 @@ function Commands({ c }: { c: Any }) {
 }
 
 export function Charger({ id, me }: { id: number; me: Any }) {
-  const { data, error, reload } = useData('/overview', ['charger', 'session']), active = useLive(data?.active);
+  const { data, error, reload } = useData('/overview', ['charger', 'session', 'grid']), active = useLive(data?.active);
   const recent = useData(`/sessions?charger=${id}&limit=5`, ['session']), latest = useLive(recent.data?.sessions);
   const [dialog, setDialog] = useState<Any | null>(null);
   if (!data) return <Loading error={error} />;

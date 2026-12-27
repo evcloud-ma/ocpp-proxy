@@ -7,12 +7,13 @@ import { Forgot, Login, Register, Reset } from './auth';
 import { Charger, Chargers } from './chargers';
 import { type Any, api, ApiError, Button, Empty, go, Link, Loading, setZone, Toaster, usePath } from './lib';
 import { forget } from './store';
+import { Grids } from './grids';
 import { Logs } from './logs';
 import { Session, Sessions } from './sessions';
 import { Tags } from './tags';
 import { Tariffs } from './tariffs';
 
-const NAV: [string, string][] = [['/app', 'Chargers'], ['/app/tags', 'Tags'], ['/app/sessions', 'Sessions'], ['/app/tariffs', 'Tariffs'], ['/app/logs', 'OCPP log'], ['/app/account', 'Account']];
+const NAV: [string, string][] = [['/app', 'Chargers'], ['/app/tags', 'Tags'], ['/app/sessions', 'Sessions'], ['/app/tariffs', 'Tariffs'], ['/app/grids', 'Grids'], ['/app/logs', 'OCPP log'], ['/app/account', 'Account']];
 const Logo = () => <svg viewBox="0 0 100 100" width="28" height="28" aria-hidden="true"><circle cx="50" cy="50" r="50" fill="#03d683" /><path d="M42 19h16M44.5 20v15.2A22.5 22.5 0 1 0 67.5 71M55.5 20v15.2A22.5 22.5 0 0 1 67.5 43" fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" /><path d="M12 57h15M66 57h22" stroke="#fff" stroke-width="6" stroke-linecap="round" /><circle cx="12.5" cy="57" r="6.5" fill="#fff" /><circle cx="87.5" cy="57" r="6.5" fill="#fff" /><path d="M52.5 41.5 39 60.5h7.8L43.5 74 56.5 55h-7.8z" fill="#fff" /></svg>;
 
 function App() {
@@ -41,6 +42,7 @@ function App() {
   else if (clean === '/app/tags') page = <Tags />;
   else if (clean === '/app/sessions') page = <Sessions search={search} me={me} />;
   else if (clean === '/app/tariffs') page = <Tariffs />;
+  else if (clean === '/app/grids') page = <Grids me={me} />;
   else if (clean === '/app/logs') page = <Logs search={search} />;
   else if (clean === '/app/account') page = <Account me={me} changed={load} />;
   else page = <Empty title="This page does not exist"><Link class="btn btn-primary btn-sm" href="/app">Back to chargers</Link></Empty>;

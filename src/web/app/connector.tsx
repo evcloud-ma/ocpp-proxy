@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { balancing } from './grids';
 import { type Any, api, Button, Connector, EndSession, eur, kwh, Link, span, tagName, TagPicture, toast } from './lib';
 import { Readings } from './readings';
 
@@ -140,7 +141,7 @@ function Row({ c, k, s, onStart, open: first }: { c: Any; k: Any; s?: Any; onSta
         {s ? <EndSession id={s.id} online={c.link.online} />
           : c.link.online && !['Faulted', 'Unavailable'].includes(k.status) && <button type="button" class="btn btn-primary btn-sm" onClick={() => onStart(k.connector_id)}>Start</button>}
       </div>
-      {open && <div class="conn-body" id={body}>{s ? <Details s={s} /> : <p class="muted small">No session is running.</p>}<Controls c={c} k={k} s={s} /></div>}
+      {open && <div class="conn-body" id={body}>{s && c.balance && <p class="small">{c.link.online ? balancing(c.balance) : `Offline: load balancing cannot change its limit of ${c.balance.limit} A`}. <Link class="link" href="/app/grids">Load balancing</Link></p>}{s ? <Details s={s} /> : <p class="muted small">No session is running.</p>}<Controls c={c} k={k} s={s} /></div>}
     </div>
   );
 }
