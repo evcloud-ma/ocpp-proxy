@@ -23,6 +23,8 @@ export const config = {
   allowPrivateProviders: env.ALLOW_PRIVATE_PROVIDERS === 'true',
   logRetentionDays: Number(env.LOG_RETENTION_DAYS ?? 90),
   heartbeatRetentionDays: Number(env.HEARTBEAT_RETENTION_DAYS ?? 7),
+  /** How long one stream of live events lasts. The browser opens the next one by itself. */
+  streamMs: Number(env.STREAM_MS ?? 15 * 60_000),
   ocpp: {
     pingMs: Number(env.OCPP_PING_MS ?? 30_000),
     deadMs: Number(env.OCPP_DEAD_MS ?? 90_000),

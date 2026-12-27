@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { config } from './config.ts';
 import { encrypt, hashPassword, sha256 } from './crypto.ts';
 import { sql } from './db.ts';
 import { subscribe } from './events.ts';
@@ -269,16 +270,22 @@ export function apiRoutes(app: FastifyInstance) {
 
   const streams = new Map<number, number>();
   app.get('/api/events', (req, reply) => {
-    const u = req.user.id;
+    const u = req.user.id, raw = reply.raw;
+    if (raw.destroyed) return reply.hijack(); // gone before we got here
     if ((streams.get(u) ?? 0) >= 20) throw new Failure(429, 'Too many open windows.');
     streams.set(u, (streams.get(u) ?? 0) + 1);
     reply.hijack();
-    reply.raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
-    reply.raw.write(': connected\n\n');
-    const stop = subscribe(u, (e) => { if (reply.raw.writableLength < 1_000_000) reply.raw.write(`data: ${JSON.stringify(e)}\n\n`); });
-    const beat = setInterval(() => reply.raw.write(': \n\n'), 25_000);
+    raw.on('error', () => {});
+    raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+    raw.write(': connected\n\n');
+    const stop = subscribe(u, (e) => { if (raw.writableLength < 1_000_000) raw.write(`data: ${JSON.stringify(e)}\n\n`); });
+    const beat = setInterval(() => raw.write(': \n\n'), 25_000);
+    let open = true;
+    const done = () => { if (!open) return; open = false; stop(); clearInterval(beat); clearTimeout(end); streams.set(u, streams.get(u)! - 1); };
     // Ends now and then so that a signed-out or removed user does not keep listening.
-    const end = setTimeout(() => reply.raw.end(), 15 * 60_000);
-    reply.raw.on('close', () => { stop(); clearInterval(beat); clearTimeout(end); streams.set(u, streams.get(u)! - 1); });
+    // Nothing may be written after the end, and a slow reader may take a while to close.
+    const finish = () => { done(); raw.end(); setTimeout(() => raw.destroy(), 10_000).unref(); };
+    const end = setTimeout(finish, config.streamMs);
+    raw.on('close', done);
   });
 }

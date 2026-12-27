@@ -77,3 +77,17 @@ test('the check for other sites cannot be avoided by writing the address differe
   const r = await fetch(app.url + '/%61pi/me', { headers: { cookie: u.cookie } }); assert.equal(r.headers.get('cache-control'), 'no-store');
   assert.equal((await u.sessions())[0].active, true);
 });
+
+test('event streams: a slow reader and readers that leave at once', async () => {
+  const x = await new App().start({ STREAM_MS: '700' });
+  try {
+    const u = await x.user(); await u.charger(); const c = new Charger(x, `${u.name}/CP1`); await c.boot();
+    const slow = connect(x.port, '127.0.0.1'); slow.on('error', () => {}); slow.write(`GET /api/events HTTP/1.1\r\nHost: x\r\nCookie: ${u.cookie}\r\n\r\n`); await sleep(100); slow.pause();
+    for (let i = 0; i < 40; i++) await c.call('DataTransfer', { vendorId: 'v', data: 'z'.repeat(60_000) });
+    await sleep(900); for (let i = 0; i < 10; i++) await c.call('DataTransfer', { vendorId: 'v' });
+    assert.equal(x.proc.exitCode, null, x.output.slice(-500)); slow.destroy();
+    for (let i = 0; i < 40; i++) { const s = connect(x.port, '127.0.0.1'); s.on('error', () => {}); s.write(`GET /api/events HTTP/1.1\r\nHost: x\r\nCookie: ${u.cookie}\r\n\r\n`, () => s.destroy()); }
+    await sleep(500); const all = await Promise.all(Array.from({ length: 20 }, () => fetch(x.url + '/api/events', { headers: { cookie: u.cookie } })));
+    assert.deepEqual([...new Set(all.map((r) => r.status))], [200]); for (const r of all) await r.body!.cancel();
+  } finally { await x.stop(); }
+});
