@@ -91,3 +91,10 @@ test('event streams: a slow reader and readers that leave at once', async () => 
     assert.deepEqual([...new Set(all.map((r) => r.status))], [200]); for (const r of all) await r.body!.cancel();
   } finally { await x.stop(); }
 });
+
+test('the log list cuts long messages, and gives them in full one by one', async () => {
+  const { u, c } = await setup(), other = await app.user(), data = 'z'.repeat(20_000) + 'end'; await c.call('DataTransfer', { vendorId: 'v', data });
+  const l = (await u.ok('GET', '/api/logs?action=DataTransfer')).find((x: any) => x.dir === 'in' && x.kind === 'call'); assert.equal(l.payload.length, 3000); assert.equal(l.cut, true);
+  const path = `/api/logs/${l.id}?ts=${encodeURIComponent(l.ts)}`; assert.ok((await u.ok('GET', path)).payload.includes(data)); assert.equal((await other.req('GET', path)).status, 404); assert.equal((await u.req('GET', `/api/logs/${l.id}`)).status, 400);
+  assert.equal((await u.ok('GET', '/api/logs?action=BootNotification'))[0].cut, false);
+});

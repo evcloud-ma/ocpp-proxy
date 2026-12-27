@@ -16,6 +16,8 @@ type Req = { Body: Dict; Params: Dict; Querystring: Dict };
 /** Everything the app may send to a charger by hand. */
 const COMMANDS = new Set(['CancelReservation', 'ChangeAvailability', 'ChangeConfiguration', 'ClearCache', 'ClearChargingProfile', 'DataTransfer', 'GetCompositeSchedule', 'GetConfiguration', 'GetDiagnostics', 'GetLocalListVersion', 'RemoteStartTransaction', 'RemoteStopTransaction', 'ReserveNow', 'Reset', 'SendLocalList', 'SetChargingProfile', 'TriggerMessage', 'UnlockConnector', 'UpdateFirmware']);
 
+/** Characters of a message in the log list. Enough for all but the longest. */
+const LOG_CUT = 3000;
 const FORMS = new Set(['card', 'fob', 'sticker', 'wristband', 'phone', 'other']);
 const imageVersion = sql`(select i.version from tag_images i where i.tag_id = t.id)`;
 
@@ -264,8 +266,15 @@ export function apiRoutes(app: FastifyInstance) {
       ${before ? sql`and ts < ${before}` : sql``} ${q.action ? sql`and action = ${String(q.action)}` : sql``}
       ${q.peer === 'charger' || q.peer === 'provider' ? sql`and peer = ${q.peer}` : sql``}
       ${q.text ? sql`and strpos(lower(payload), ${String(q.text).toLowerCase()}) > 0` : sql``}`;
-    const from = (t: string) => sql`(select ts, charger_id, peer, dir, kind, action, msg_id, payload, id from ${sql(t)} where ${where} order by ts desc, id desc limit ${limit})`;
+    const from = (t: string) => sql`(select ts, charger_id, peer, dir, kind, action, msg_id, left(payload, ${LOG_CUT}) payload, length(payload) > ${LOG_CUT} cut, id from ${sql(t)} where ${where} order by ts desc, id desc limit ${limit})`;
     return q.heartbeats === '1' ? sql`select * from (${from('ocpp_log')} union all ${from('heartbeat_log')}) x order by ts desc, id desc limit ${limit}` : from('ocpp_log');
+  });
+
+  /** One message in full, because the list cuts long ones. */
+  app.get<Req>('/api/logs/:id', async (req) => {
+    const n = id(req.params.id, 'Message'), ts = date(req.query.ts, 'Date') ?? bad('The time of the message is missing.');
+    const from = (t: string) => sql`select payload from ${sql(t)} where user_id = ${req.user.id} and ts = ${ts} and id = ${n}`;
+    return (await sql`${from('ocpp_log')} union all ${from('heartbeat_log')}`)[0] ?? missing('Message');
   });
 
   const streams = new Map<number, number>();

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { type Any, api, Field, go, Loading, useData, useEvents, zone } from './lib';
+import { type Any, api, Field, go, Loading, toast, useData, useEvents, zone } from './lib';
 
 const time = (d: string) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 1 } as any).format(new Date(d));
 const day = (d: string) => new Intl.DateTimeFormat('en-GB', { timeZone: zone, day: '2-digit', month: 'short' }).format(new Date(d));
@@ -8,6 +8,15 @@ const WAY: Record<string, string> = { 'charger in': 'Charger → app', 'charger 
 const hideTags = (t: string) => t.replace(/(\\*"(?:parent)?idTag\\*"\s*:\s*\\*")[^"\\]+/gi, '$1hidden');
 const pretty = (t: string) => { try { return JSON.stringify(JSON.parse(t), null, 2); } catch { return t; } };
 const ACTIONS = ['Authorize', 'BootNotification', 'StartTransaction', 'StopTransaction', 'MeterValues', 'StatusNotification', 'DataTransfer', 'RemoteStartTransaction', 'RemoteStopTransaction', 'GetConfiguration', 'ChangeConfiguration', 'TriggerMessage', 'Reset'];
+
+/** A message. The list holds only the start of a long one, so the rest is loaded when it is opened. */
+function Entry({ l, name }: { l: Any; name: string | null }) {
+  const [full, setFull] = useState<string | null>(null);
+  const open = async (e: Event) => { if (!(e.currentTarget as HTMLDetailsElement).open || !l.cut || full !== null) return; try { setFull((await api('GET', `/logs/${l.id}?ts=${encodeURIComponent(l.ts)}`)).payload); } catch (x) { toast((x as Error).message); } };
+  return <details onToggle={open}>
+    <summary><span title={day(l.ts)}>{time(l.ts)}</span><span>{WAY[`${l.peer} ${l.dir}`]}{name && <span class="sub">{name}</span>}</span><span class={l.kind === 'error' || l.kind === 'invalid' ? 'bad' : ''}>{l.action ?? 'Unreadable'}{l.kind === 'result' ? ' ✓' : l.kind === 'error' ? ' error' : ''}</span><span class="body">{hideTags(l.payload)}</span></summary>
+    <pre>{day(l.ts)} {time(l.ts)}{'\n'}{pretty(hideTags(full ?? l.payload))}{l.cut && full === null ? '…' : ''}</pre></details>;
+}
 
 export function Logs({ search }: { search: string }) {
   const p = new URLSearchParams(search), charger = p.get('charger') ?? '', action = p.get('action') ?? '', peer = p.get('peer') ?? '', text = p.get('text') ?? '', beats = p.get('heartbeats') === '1';
@@ -42,9 +51,7 @@ export function Logs({ search }: { search: string }) {
         <label class="check" style="padding-bottom:.5rem"><input type="checkbox" checked={beats} onChange={(e) => set('heartbeats', e.currentTarget.checked ? '1' : '')} />Show heartbeats</label>
       </div>
       {error && <p class="error" role="alert">{error}</p>}
-      {!rows ? !error && <Loading /> : !rows.length ? <p class="muted">No messages match.</p> : <div class="log">{rows.map((l) => <details key={`${l.ts}${l.msg_id}${l.dir}${l.peer}`}>
-        <summary><span title={day(l.ts)}>{time(l.ts)}</span><span>{WAY[`${l.peer} ${l.dir}`]}{!charger && <span class="sub">{name(l.charger_id)}</span>}</span><span class={l.kind === 'error' || l.kind === 'invalid' ? 'bad' : ''}>{l.action ?? 'Unreadable'}{l.kind === 'result' ? ' ✓' : l.kind === 'error' ? ' error' : ''}</span><span class="body">{hideTags(l.payload)}</span></summary>
-        <pre>{day(l.ts)} {time(l.ts)}{'\n'}{pretty(hideTags(l.payload))}</pre></details>)}</div>}
+      {!rows ? !error && <Loading /> : !rows.length ? <p class="muted">No messages match.</p> : <div class="log">{rows.map((l) => <Entry key={`${l.ts}${l.msg_id}${l.dir}${l.peer}`} l={l} name={charger ? null : name(l.charger_id)} />)}</div>}
       {rows && rows.length > 0 && more && <button class="btn btn-secondary btn-sm gap-top" onClick={() => { setLive(false); void load(rows.at(-1)!.ts); }}>Load older</button>}
     </>
   );
