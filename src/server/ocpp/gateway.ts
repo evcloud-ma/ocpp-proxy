@@ -854,9 +854,11 @@ export async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: 
     }
     if (socket.destroyed) return;
     wss.handleUpgrade(req, socket, head, (ws) => {
+      ws.on('error', () => {}); // without a listener, one invalid frame would end the whole process
       const offered = (req.headers['sec-websocket-protocol'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
       if (offered.length && !ws.protocol) {
         logFrame({ user_id: row.user_id, charger_id: row.id, peer: 'charger', dir: 'in', kind: 'invalid', action: null, msg_id: null, payload: `Connection refused: the charger only offers ${offered.join(', ').slice(0, 200)}; OCPP 1.6J is required` });
+        setTimeout(() => ws.terminate(), 3000).unref();
         return ws.close(1002, 'OCPP 1.6J is required');
       }
       linkFor(row).attach(ws, req.headers['x-forwarded-proto'] === 'https').catch((e) => { console.error(e); ws.terminate(); });

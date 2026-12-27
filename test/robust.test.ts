@@ -1,0 +1,25 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { connect } from 'node:net';
+import { App, BOOT, Charger, Provider, sleep, until } from './lib/harness.ts';
+import { parseTime } from '../src/server/ocpp/meter.ts';
+
+const app = new App();
+before(() => app.start({ OCPP_DISCOVER_MS: '60000' }));
+after(() => app.stop());
+const healthy = async () => { await sleep(150); assert.equal(app.proc.exitCode, null, app.output.slice(-600)); assert.ok((await fetch(app.url + '/healthz')).ok); };
+async function setup(charger: any = {}) {
+  const u = await app.user(), { id } = await u.charger(charger); await u.tag('AABB');
+  const c = new Charger(app, `${u.name}/CP1`); await c.boot(); return { u, id, c };
+}
+/** An upgrade request written by hand, to send what a proper client never would. */
+const upgrade = (path: string, headers = '') => new Promise<{ head: string; socket: ReturnType<typeof connect> }>((res, rej) => {
+  const socket = connect(app.port, '127.0.0.1'); let head = ''; socket.on('error', rej);
+  socket.on('data', (d) => { head += d.toString('latin1'); if (head.includes('\r\n\r\n')) res({ head, socket }); });
+  socket.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.from('0123456789abcdef').toString('base64')}\r\n${headers}\r\n`);
+});
+
+test('an invalid frame after a refused subprotocol harms nobody', async () => {
+  const { u } = await setup(), { head, socket } = await upgrade(`/ws/${u.name}/CP1`, 'Sec-WebSocket-Protocol: ocpp2.0.1\r\n');
+  assert.match(head, /101/); socket.on('error', () => {}); socket.write(Buffer.from([0x81, 0x01, 0x41])); await healthy(); socket.destroy();
+});
