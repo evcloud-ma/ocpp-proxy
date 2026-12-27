@@ -65,3 +65,8 @@ test('one odd frame does not cost anyone their log', async () => {
   assert.equal((await b.u.ok('GET', '/api/logs?action=Authorize')).length, 20);
   assert.ok((await a.u.ok('GET', '/api/logs')).some((l: any) => l.msg_id === 'id' && l.action === 'OddThing\ufffd')); assert.doesNotMatch(app.output, /Lost|together/);
 });
+
+test('overlong connection addresses are refused at once, trailing slashes still work', async () => {
+  const { u } = await setup(), long = await upgrade('/' + '/'.repeat(8000) + 'x'); assert.match(long.head, /414/); long.socket.destroy();
+  const fine = await upgrade(`/ws/${u.name}/CP1///`, 'Sec-WebSocket-Protocol: ocpp1.6\r\n'); assert.match(fine.head, /101/); fine.socket.on('error', () => {}); fine.socket.destroy();
+});

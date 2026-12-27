@@ -828,8 +828,13 @@ export async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: 
   socket.on('error', () => {});
   const refuse = (status: string, headers = '') => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n${headers}\r\n`);
   try {
+    if ((req.url ?? '').length > 500) return refuse('414 URI Too Long');
     let parts: string[];
-    try { parts = new URL(req.url ?? '/', 'http://x').pathname.replace(/\/+$/, '').split('/').slice(1).map(decodeURIComponent); } catch { return refuse('400 Bad Request'); }
+    try {
+      let path = new URL(req.url ?? '/', 'http://x').pathname;
+      while (path.endsWith('/')) path = path.slice(0, -1);
+      parts = path.split('/').slice(1).map(decodeURIComponent);
+    } catch { return refuse('400 Bad Request'); }
     const [root, slug, identity] = parts;
     if (root !== 'ws' || parts.length !== 3 || !SLUG.test(slug!.toLowerCase()) || !IDENTITY.test(identity!)) return refuse('404 Not Found');
     const [user] = await sql`select id from users where slug = ${slug!.toLowerCase()}`;
