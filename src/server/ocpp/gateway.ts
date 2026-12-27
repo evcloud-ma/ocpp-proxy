@@ -10,7 +10,7 @@ import { emit } from '../events.ts';
 import { Failure, Limiter } from '../http.ts';
 import { notify } from '../notify.ts';
 import { logFrame } from './log.ts';
-import { parseTime, readMeterValues } from './meter.ts';
+import { meterWh, parseTime, readMeterValues } from './meter.ts';
 import { type Answer, CallError, NoAnswer, Peer } from './peer.ts';
 import { addSample, push, addReadings, closeSession, startMail, type Session } from './sessions.ts';
 
@@ -38,7 +38,6 @@ interface Resolved { route: 'local' | 'provider'; status: string; tag: Tag | nul
 const FINAL = /^(FormationViolation|FormatViolation|PropertyConstraintViolation|Occurr?enceConstraintViolation|TypeConstraintViolation|ProtocolError|NotImplemented|NotSupported)$/;
 const same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
 const int = (v: unknown, d = 0) => { const n = Number(v); return Number.isFinite(n) ? Math.trunc(n) : d; };
-const num = (v: unknown) => { const n = Number.parseFloat(String(v)); return Number.isFinite(n) ? n : null; };
 /** The setting that holds the password a charger signs in with. */
 const isLoginKey = (key: unknown) => typeof key === 'string' && key.toLowerCase() === 'authorizationkey';
 const SECRET = /authorizationkey|password|secret/i;
@@ -540,7 +539,7 @@ export class Link {
   private async newTxId() { return (await sql`select nextval('local_tx_id') n`)[0]!.n as number; }
 
   private async onStart(peer: Peer, id: unknown, p: any, raw: string, now: Date) {
-    const idTag = text(p.idTag) ?? '', connector = int(p.connectorId, 1), meterStart = num(p.meterStart) ?? 0;
+    const idTag = text(p.idTag) ?? '', connector = int(p.connectorId, 1), meterStart = meterWh(p.meterStart) ?? 0;
     const at = parseTime(p.timestamp);
     const answer = (tx: number, status: string) => peer.result(id, { transactionId: tx, idTagInfo: { status } });
 
@@ -553,7 +552,7 @@ export class Link {
     const read = !this.pendingFor(idTag, connector) && at !== null && now.getTime() - at.getTime() < 60_000 && this.readDone(idTag);
     const r: Resolved = read ? { route: 'local', status: 'Invalid', tag: null, pending: null } : await this.resolve(idTag, connector);
     if (r.pending) this.pendingStarts = this.pendingStarts.filter((x) => x !== r.pending);
-    const review = [...(at ? [] : ['clock']), ...(num(p.meterStart) == null ? ['meter'] : [])];
+    const review = [...(at ? [] : ['clock']), ...(meterWh(p.meterStart) == null ? ['meter'] : [])];
     const save = async (o: { route: 'local' | 'provider'; tx: number; providerTx: number | null; status: string; tariff?: unknown }) => {
       const [s] = await sql<Session[]>`insert into sessions ${sql({
         user_id: this.row.user_id, charger_id: this.row.id, charger_name: this.row.name, charger_identity: this.row.identity, connector_id: connector,
@@ -617,7 +616,7 @@ export class Link {
 
   private async onStop(peer: Peer, id: unknown, p: any, raw: string, now: Date) {
     const done = () => peer.result(id, p.idTag ? { idTagInfo: { status: 'Accepted' } } : {});
-    const at = parseTime(p.timestamp), meterStop = num(p.meterStop), reason = text(p.reason, 50) ?? 'Local';
+    const at = parseTime(p.timestamp), meterStop = meterWh(p.meterStop), reason = text(p.reason, 50) ?? 'Local';
     let s = await this.byTx(p.transactionId);
     // Chargers use a placeholder such as 0 for every transaction whose start was never answered. Only the same stop is a repeat.
     if (s && !s.active && s.review.includes('missing-start')) {

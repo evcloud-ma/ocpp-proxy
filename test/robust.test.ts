@@ -98,3 +98,10 @@ test('the log list cuts long messages, and gives them in full one by one', async
   const path = `/api/logs/${l.id}?ts=${encodeURIComponent(l.ts)}`; assert.ok((await u.ok('GET', path)).payload.includes(data)); assert.equal((await other.req('GET', path)).status, 404); assert.equal((await u.req('GET', `/api/logs/${l.id}`)).status, 400);
   assert.equal((await u.ok('GET', '/api/logs?action=BootNotification'))[0].cut, false);
 });
+
+test('values that no meter can have are ignored', async () => {
+  const { u, c } = await setup(), tx = (await c.start('AABB', 1000)).payload.transactionId;
+  await c.meter(tx, 1500); for (const v of ['1e306', '-5', 'Infinity', 'NaN', '1e9']) await c.meter(tx, v, {}, { unit: 'kWh' });
+  await c.meter(tx, '1e300', {}, { measurand: 'Power.Active.Import', unit: 'kW' }); assert.equal((await c.stop(tx, 1e200 as any)).type, 3);
+  const r = await u.ok('GET', '/api/sessions'); assert.equal(r.totals.energy_wh, 500); assert.deepEqual(r.sessions[0].review, ['meter']);
+});
