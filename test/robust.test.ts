@@ -58,3 +58,10 @@ test('fields padded with NUL characters are stored without them', async () => {
   assert.deepEqual((await c.call('StatusNotification', { connectorId: 1, status: 'Faulted', errorCode: 'OtherError', info: 'x' + NUL + '\ud800' })).payload, {});
   const o = (await u.overview()).chargers[0]; assert.equal(o.serial, 'SN9'); assert.equal(o.connectors[0].info, 'x\ufffd');
 });
+
+test('one odd frame does not cost anyone their log', async () => {
+  const a = await setup(), b = await setup();
+  a.c.raw(JSON.stringify([2, 'id\u0000', 'Odd\u0000Thing\ud800', {}])); await Promise.all(Array.from({ length: 10 }, () => b.c.call('Authorize', { idTag: 'AABB' }))); await sleep(100);
+  assert.equal((await b.u.ok('GET', '/api/logs?action=Authorize')).length, 20);
+  assert.ok((await a.u.ok('GET', '/api/logs')).some((l: any) => l.msg_id === 'id' && l.action === 'OddThing\ufffd')); assert.doesNotMatch(app.output, /Lost|together/);
+});
