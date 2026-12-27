@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node src/server/index.ts",
     "invite": "node src/server/cli/invite.ts",
+    "reset-2fa": "node src/server/cli/reset-2fa.ts",
     "dev:web": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",

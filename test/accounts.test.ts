@@ -27,3 +27,15 @@ test('wrong charger passwords are counted as they arrive', async () => {
   const all = await Promise.all(Array.from({ length: 30 }, () => attempt('wrong'))); assert.ok(all.filter((r) => r === '401').length <= 10); assert.ok(all.includes('429'));
   assert.equal(await attempt('charger pass'), '429');
 });
+
+test('two-factor codes cannot be guessed, and the owner is told', async () => {
+  const u = await app.user(), { secret } = await u.ok('POST', '/api/me/totp/setup');
+  assert.equal((await u.req('POST', '/api/me/totp/enable', { code: code(secret, -1) })).status, 400); assert.equal((await u.req('POST', '/api/me/totp/enable', { code: code(secret, -1), password: 'nope' })).status, 400);
+  const { recovery } = await u.ok('POST', '/api/me/totp/enable', { code: code(secret, -1), password: 'correct horse' });
+  const wrong = String((Number(code(secret)) + 1) % 1e6).padStart(6, '0'), all = await Promise.all(Array.from({ length: 12 }, (_, i) => login(u.name, { code: wrong }, '4.4.4.' + i)));
+  assert.ok(all.every((r) => r.status !== 200)); assert.ok(all.filter((r) => r.status === 401).length <= 6);
+  assert.equal((await login(u.name, { code: code(secret) }, '4.4.5.1')).status, 429); await until(() => mailsTo(u.name).some((m) => /several wrong two-factor codes/.test(m)), 'the warning');
+  assert.equal((await login(u.name, { code: recovery[0] }, '4.4.5.2')).status, 200);
+  assert.throws(() => execFileSync(process.execPath, ['src/server/cli/reset-2fa.ts', 'nobody'], { env: app.env }));
+  assert.match(execFileSync(process.execPath, ['src/server/cli/reset-2fa.ts', u.name.toUpperCase()], { env: app.env, encoding: 'utf8' }), /is off for/); assert.deepEqual((await login(u.name, {}, '4.4.5.3')).body, { ok: true });
+});

@@ -66,9 +66,9 @@ test('repeated wrong passwords are slowed down', async () => {
 test('two-factor authentication and recovery codes', async () => {
   const u = await app.user(), login = (c: Client, o = {}) => c.req('POST', '/api/auth/login', { username: u.name, password: 'correct horse', ...o }, { 'x-real-ip': '8.8.8.8' });
   const { secret, qr } = await u.ok('POST', '/api/me/totp/setup'); assert.match(qr, /^data:image/);
-  assert.equal((await u.req('POST', '/api/me/totp/enable', { code: '000000' })).status, 400);
+  assert.equal((await u.req('POST', '/api/me/totp/enable', { password: 'correct horse', code: '000000' })).status, 400);
   assert.equal((await login(new Client(app))).body.ok, true); // not on until confirmed
-  const { recovery } = await u.ok('POST', '/api/me/totp/enable', { code: code(secret, -1) }); assert.equal(recovery.length, 10);
+  const { recovery } = await u.ok('POST', '/api/me/totp/enable', { password: 'correct horse', code: code(secret, -1) }); assert.equal(recovery.length, 10);
   const c = new Client(app);
   assert.deepEqual((await login(c)).body, { totp: true }); assert.equal(c.cookie, '');
   assert.equal((await login(c, { code: code(secret, -1) })).status, 401); // already used
@@ -85,7 +85,7 @@ test('two-factor authentication and recovery codes', async () => {
 
 test('password reset by email works once, signs out other devices and keeps two-factor on', async () => {
   const u = await app.user(), c = new Client(app);
-  const { secret } = await u.ok('POST', '/api/me/totp/setup'); await u.ok('POST', '/api/me/totp/enable', { code: code(secret) });
+  const { secret } = await u.ok('POST', '/api/me/totp/setup'); await u.ok('POST', '/api/me/totp/enable', { password: 'correct horse', code: code(secret) });
   assert.deepEqual(await c.ok('POST', '/api/auth/forgot', { email: 'nobody@example.com' }), { ok: true });
   await c.ok('POST', '/api/auth/forgot', { email: `${u.name}@example.com` });
   await until(() => mail.mails.some((m) => m.to === `${u.name}@example.com`), 'the email');

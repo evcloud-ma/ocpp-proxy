@@ -45,6 +45,10 @@ On the server, one code per account, valid for 7 days:
     cd /home/ubuntu/ocpp
     docker compose exec app npm run invite
 
+Someone who lost both the phone and the recovery codes needs two-factor authentication turned off by hand:
+
+    docker compose exec app npm run reset-2fa -- <username>
+
 ## Deploy
 
 Every push to `master` is type checked, tested, built and deployed by `.github/workflows/deploy.yml` on the server's own

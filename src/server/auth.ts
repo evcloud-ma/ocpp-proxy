@@ -57,8 +57,24 @@ async function openSession(userId: number) {
 }
 export const publicUser = (u: User) => ({ username: u.username, email: u.email, slug: u.slug, timezone: u.timezone, totp: u.totp_enabled, recoveryLeft: u.recovery.length, notify: { ...NOTIFICATIONS, ...u.notify }, report: { header: u.report_header, notes: u.report_notes }, wsUrl: config.publicUrl.replace(/^http/, 'ws') + `/ws/${u.slug}/` });
 
+/** Wrong codes per account. Whoever gets here knows the password, so the wait is long and grows, and the owner is told. */
+const wrongCodes = new Map<number, { n: number; strikes: number; until: number }>();
+const WAITS = [15, 60, 240, 1440].map((m) => m * 60_000);
 /** Accepts a TOTP code or an unused recovery code, and burns it. */
 async function secondFactor(u: User, code: string) {
+  const w = wrongCodes.get(u.id) ?? { n: 0, strikes: 0, until: 0 };
+  wrongCodes.set(u.id, w);
+  // Recovery codes are too long to guess, so they still work during the wait.
+  if (/^\s*[\d\s]*$/.test(code) && w.until > Date.now()) throw new Failure(429, 'Too many wrong codes. Wait before you try again, or use a recovery code.');
+  w.n++; // counted before the check, so that a burst cannot slip through
+  if (await checkSecondFactor(u, code)) { wrongCodes.delete(u.id); return true; }
+  if (w.n >= 5) {
+    w.until = Date.now() + WAITS[Math.min(w.strikes++, WAITS.length - 1)]!; w.n = 0;
+    void sendMail(u.email, { subject: 'Wrong two-factor codes for your account', lines: [`Hello ${u.username},`, 'Someone entered the right password for your account and then several wrong two-factor codes.', 'If this was not you, choose a new password now. Codes from your app are refused for a while; your recovery codes still work.'], link: { label: 'Open the app', url: `${config.publicUrl}/app/account` } });
+  }
+  return false;
+}
+async function checkSecondFactor(u: User, code: string) {
   const step = checkTotp(decrypt(u.totp_secret!), code, u.totp_last_step);
   if (step !== null) {
     const r = await sql`update users set totp_last_step = ${step} where id = ${u.id} and totp_last_step < ${step}`;
@@ -184,6 +200,7 @@ export function accountRoutes(app: FastifyInstance) {
   app.post<{ Body: Record<string, any> }>('/api/me/totp/enable', async (req) => {
     limit(`totp|${req.user.id}`, 10, 900);
     if (req.user.totp_enabled || !req.user.totp_secret) bad('Start the setup again.');
+    await confirm(req, req.body?.password); // or anyone at an open screen could lock the owner out
     const step = checkTotp(decrypt(req.user.totp_secret!), str(req.body?.code, 'Code', 1, 20), 0);
     if (step === null) bad('This code is not valid. Check the clock of your phone.');
     const codes = Array.from({ length: 10 }, () => randomBytes(5).toString('hex'));
