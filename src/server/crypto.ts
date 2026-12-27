@@ -1,18 +1,35 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { config } from './config.ts';
+import { Failure } from './http.ts';
 
 const scryptAsync = promisify(scrypt) as (p: string, s: Buffer, n: number, o: object) => Promise<Buffer>;
 // About 16 MB per hash: the server is small.
 const COST = { N: 16384, r: 8, p: 5, maxmem: 64 * 1024 * 1024 };
 
+/**
+ * A hash takes a core for a moment and runs on the few threads that also read files and look up names. So only one runs at a
+ * time for the pages and one for chargers, and when too many wait, the next is refused at once.
+ */
+function lane(max: number) {
+  let last: Promise<unknown> = Promise.resolve(), waiting = 0;
+  return (password: string, salt: Buffer): Promise<Buffer> => {
+    if (waiting >= max) return Promise.reject(new Failure(429, 'The server is busy. Try again in a moment.'));
+    waiting++;
+    const run = last.then(() => scryptAsync(password.normalize('NFKC'), salt, 32, COST)).finally(() => { waiting--; });
+    last = run.catch(() => {});
+    return run;
+  };
+}
+const pages = lane(30), chargers = lane(60);
+
 export async function hashPassword(password: string) {
   const salt = randomBytes(16);
-  return `${salt.toString('base64url')}.${(await scryptAsync(password.normalize('NFKC'), salt, 32, COST)).toString('base64url')}`;
+  return `${salt.toString('base64url')}.${(await pages(password, salt)).toString('base64url')}`;
 }
-export async function verifyPassword(password: string, stored: string) {
+export async function verifyPassword(password: string, stored: string, by: 'page' | 'charger' = 'page') {
   const [salt, hash] = stored.split('.');
-  const got = await scryptAsync(password.normalize('NFKC'), Buffer.from(salt!, 'base64url'), 32, COST);
+  const got = await (by === 'charger' ? chargers : pages)(password, Buffer.from(salt!, 'base64url'));
   return timingSafeEqual(got, Buffer.from(hash!, 'base64url'));
 }
 

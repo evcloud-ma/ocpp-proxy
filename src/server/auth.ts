@@ -7,7 +7,7 @@ import { sql } from './db.ts';
 import { sendMail } from './mail.ts';
 import { NOTIFICATIONS } from './notify.ts';
 import { SLUG } from './ocpp/gateway.ts';
-import { bad, Failure, id, missing, str } from './http.ts';
+import { bad, Failure, id, Limiter, missing, str } from './http.ts';
 
 export interface User { id: number; username: string; email: string; slug: string; password: string; totp_secret: string | null; totp_enabled: boolean; totp_last_step: number; recovery: string[]; timezone: string; notify: Record<string, boolean>; report_header: string; report_notes: string }
 declare module 'fastify' { interface FastifyRequest { user: User; sessionHash: string } }
@@ -18,19 +18,14 @@ const DAYS = 30;
 const setCookie = (value: string, age: number) => `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`;
 const ip = (r: FastifyRequest) => String(r.headers['x-real-ip'] ?? r.ip);
 
-const counters = new Map<string, { n: number; until: number }>();
-function limit(key: string, max: number, seconds: number, count = true) {
-  const now = Date.now();
-  let c = counters.get(key);
-  if (!c || c.until < now) { if (counters.size > 10_000) counters.clear(); counters.set(key, c = { n: 0, until: now + seconds * 1000 }); }
-  if (c.n >= max) throw new Failure(429, 'Too many attempts. Try again in a few minutes.');
-  if (count) c.n++;
-}
+const attempts = new Limiter();
+const limit = (key: string, max: number, seconds: number) => attempts.take(key, max, seconds) ?? (() => { throw new Failure(429, 'Too many attempts. Try again in a few minutes.'); })();
 
 export const checkPassword = (v: unknown) => { const p = str(v, 'Password', 1, 200, false); if (p.length < 10) bad('The password needs at least 10 characters.'); return p; };
 const checkEmail = (v: unknown) => { const e = str(v, 'Email', 3, 200).toLowerCase(); return /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/.test(e) ? e : bad('This email address does not look right.'); };
 export const checkTimezone = (v: unknown) => { const z = str(v, 'Time zone', 1, 60); try { new Intl.DateTimeFormat('en', { timeZone: z }); return z; } catch { return bad('Unknown time zone.'); } };
-let dummy: Promise<string> | undefined;
+/** Checked when there is no such account, so that the answer takes as long. */
+const dummy = `${randomBytes(16).toString('base64url')}.${randomBytes(32).toString('base64url')}`;
 
 /** The API key of a request. Anything sent this way is judged by the key alone, never by a cookie next to it. */
 export const bearer = (req: FastifyRequest) => (req.headers.authorization === undefined ? null : /^Bearer +(\S+)$/i.exec(req.headers.authorization.trim())?.[1] ?? '');
@@ -102,16 +97,16 @@ export function publicAuthRoutes(app: FastifyInstance) {
 
   app.post<{ Body: Record<string, any> }>('/api/auth/login', async (req, reply) => {
     const b = req.body ?? {}, name = str(b.username, 'Username', 1, 200).toLowerCase(), password = str(b.password, 'Password', 1, 200, false);
-    const keys = [[`login|${ip(req)}`, 30], [`login|${name}`, 15]] as const;
-    for (const [k, n] of keys) limit(k, n, 900, false);
-    const failed = (m: string) => { for (const [k, n] of keys) limit(k, n, 900); throw new Failure(401, m); };
+    const undo = [limit(`login|${ip(req)}`, 30, 900), limit(`login|${name}`, 15, 900)], notWrong = () => { for (const f of undo) f(); };
+    const failed = (m: string): never => { throw new Failure(401, m); };
     const [u] = await sql<User[]>`select * from users where lower(username) = ${name} or lower(email) = ${name}`;
-    const good = await verifyPassword(password, u?.password ?? (await (dummy ??= hashPassword(token()))));
+    const good = await verifyPassword(password, u?.password ?? dummy).catch((e) => { notWrong(); throw e; });
     if (!u || !good) return failed('Wrong username or password.');
     if (u.totp_enabled) {
-      if (!b.code) return { totp: true };
+      if (!b.code) { notWrong(); return { totp: true }; }
       if (!(await secondFactor(u, str(b.code, 'Code', 1, 40)))) return failed('This code is not valid.');
     }
+    notWrong();
     reply.header('set-cookie', await openSession(u.id));
     return { ok: true };
   });

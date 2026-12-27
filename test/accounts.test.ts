@@ -1,0 +1,29 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { App, Charger, Client, Mailbox, Provider, sleep, until } from './lib/harness.ts';
+import { totpAt } from './lib/totp.ts';
+
+const app = new App(), mail = new Mailbox();
+before(async () => { await mail.listen(); await app.start({ SMTP_HOST: '127.0.0.1', SMTP_PORT: String(mail.port) }); });
+after(async () => { await app.stop(); mail.server.close(); });
+const mailsTo = (name: string) => mail.mails.map((m, i) => (m.to === `${name}@example.com` ? mail.text(i) : '')).filter(Boolean);
+const code = (secret: string, offset = 0) => totpAt(secret, Math.floor(Date.now() / 30_000) + offset);
+const login = (name: string, o: any = {}, from = '7.7.7.7') => { const c = new Client(app); return c.req('POST', '/api/auth/login', { username: name, password: 'correct horse', ...o }, { 'x-real-ip': from }).then((r) => ({ ...r, c })); };
+
+test('a burst of wrong passwords is counted as it arrives, and a full queue is refused', async () => {
+  const u = await app.user(), all = await Promise.all(Array.from({ length: 60 }, () => login(u.name, { password: 'wrong wrong' }, '1.1.1.1')));
+  assert.ok(all.filter((r) => r.status === 401).length <= 15); assert.equal((await login(u.name, {}, '1.1.1.1')).status, 429);
+  // Being right gives the attempt back.
+  const v = await app.user(); for (let i = 0; i < 20; i++) assert.equal((await login(v.name, {}, '2.2.2.2')).status, 200);
+  // Many addresses and names at once: some are turned away, the rest of the app goes on.
+  const flood = Promise.all(Array.from({ length: 120 }, (_, i) => login('nobody' + i, {}, '3.3.3.' + i))); await sleep(50);
+  const from = Date.now(); assert.equal((await fetch(app.url + '/api/auth/nothing')).status, 404); assert.ok(Date.now() - from < 1500);
+  assert.ok((await flood).some((r) => r.status === 429));
+});
+test('wrong charger passwords are counted as they arrive', async () => {
+  const u = await app.user(); await u.charger({ password: 'charger pass' });
+  const attempt = async (password: string) => { const c = new Charger(app, `${u.name}/CP1`, { password }); try { await c.connect(); c.close(); return 'in'; } catch (e) { return /(\d{3})/.exec((e as Error).message)![1]!; } };
+  const all = await Promise.all(Array.from({ length: 30 }, () => attempt('wrong'))); assert.ok(all.filter((r) => r === '401').length <= 10); assert.ok(all.includes('429'));
+  assert.equal(await attempt('charger pass'), '429');
+});

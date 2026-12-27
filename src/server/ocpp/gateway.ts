@@ -7,6 +7,7 @@ import { config } from '../config.ts';
 import { decrypt, verifyPassword } from '../crypto.ts';
 import { sql } from '../db.ts';
 import { emit } from '../events.ts';
+import { Failure, Limiter } from '../http.ts';
 import { notify } from '../notify.ts';
 import { logFrame } from './log.ts';
 import { parseTime, readMeterValues } from './meter.ts';
@@ -822,7 +823,9 @@ export async function closeAll() { for (const l of links.values()) l.disconnect(
 export const SLUG = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
 export const IDENTITY = /^[\x21-\x7e]{1,64}$/;
 
-const failures = new Map<string, { n: number; until: number }>();
+const attempts = new Limiter();
+/** The address each charger last signed in from. It is never blocked by what others try. */
+const trusted = new Map<number, string>();
 
 export async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
   socket.on('error', () => {});
@@ -835,7 +838,7 @@ export async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: 
       while (path.endsWith('/')) path = path.slice(0, -1);
       parts = path.split('/').slice(1).map(decodeURIComponent);
     } catch { return refuse('400 Bad Request'); }
-    const [root, slug, identity] = parts;
+    const [root, slug, identity] = parts, from = String(req.headers['x-real-ip'] ?? req.socket.remoteAddress);
     if (root !== 'ws' || parts.length !== 3 || !SLUG.test(slug!.toLowerCase()) || !IDENTITY.test(identity!)) return refuse('404 Not Found');
     const [user] = await sql`select id from users where slug = ${slug!.toLowerCase()}`;
     if (!user) return refuse('404 Not Found');
@@ -847,17 +850,18 @@ export async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: 
       return refuse('404 Not Found');
     }
     if (row.password) {
-      const key = `${req.headers['x-real-ip'] ?? req.socket.remoteAddress}|${row.id}`, f = failures.get(key);
-      if (f && f.n >= 10 && f.until > Date.now()) return refuse('429 Too Many Requests');
+      const undo = [attempts.take(`${from}|${row.id}`, 10, 300), trusted.get(row.id) === from ? () => {} : attempts.take(`all|${row.id}`, 100, 300)];
+      if (undo.includes(null)) return refuse('429 Too Many Requests');
       const auth = Buffer.from((req.headers.authorization ?? '').replace(/^Basic /i, ''), 'base64').toString('utf8');
       const colon = auth.indexOf(':');
-      if (colon < 0 || !(await verifyPassword(auth.slice(colon + 1), row.password))) {
-        if (failures.size > 5000) failures.clear();
-        failures.set(key, { n: (f && f.until > Date.now() ? f.n : 0) + 1, until: Date.now() + 300_000 });
+      const right = colon >= 0 && await verifyPassword(auth.slice(colon + 1), row.password, 'charger').catch((e) => { if (e instanceof Failure) return null; throw e; });
+      if (right === null) { for (const f of undo) f!(); return refuse('503 Service Unavailable'); }
+      if (!right) {
         logFrame({ user_id: row.user_id, charger_id: row.id, peer: 'charger', dir: 'in', kind: 'invalid', action: null, msg_id: null, payload: 'Connection refused: wrong or missing password' });
         return refuse('401 Unauthorized', 'WWW-Authenticate: Basic realm="ocpp"\r\n');
       }
-      failures.delete(key);
+      for (const f of undo) f!();
+      trusted.set(row.id, from);
     }
     if (socket.destroyed) return;
     wss.handleUpgrade(req, socket, head, (ws) => {
