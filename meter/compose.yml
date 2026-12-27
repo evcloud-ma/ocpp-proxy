@@ -1,0 +1,24 @@
+# Runs at home, next to Home Assistant. Put the two secrets in a file named .env in this folder:
+#   API_KEY=...    made on the Account page of OCPP Proxy
+#   HA_TOKEN=...   a long-lived access token, made at the bottom of your profile page in Home Assistant
+services:
+  meter:
+    image: node:24-alpine
+    command: node /meter.ts
+    volumes: ["./meter.ts:/meter.ts:ro"]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: node
+    environment:
+      PROXY_URL: https://ocpp.aymane.xyz
+      GRID_ID: "1"                               # shown on the Grids page
+      HA_URL: http://homeassistant:8123
+      TOTAL: sensor.power_consumed               # what the home takes from the grid, in W or kW
+      # RETURNED: sensor.power_produced          # what it feeds back, when that is a separate sensor
+      # PEAK: sensor.maximum_demand_month        # the highest peak of this month. Without it the app keeps its own
+      # VOLTS: sensor.voltage_l1
+      # AMPS: sensor.current_l1,sensor.current_l2,sensor.current_l3   # needed for the main fuse
+      # EVERY_S: "5"
+      API_KEY: ${API_KEY}
+      HA_TOKEN: ${HA_TOKEN}

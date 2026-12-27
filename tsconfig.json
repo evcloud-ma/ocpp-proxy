@@ -5,5 +5,5 @@
     "erasableSyntaxOnly": true, "verbatimModuleSyntax": true, "types": ["node"],
     "jsx": "react-jsx", "jsxImportSource": "preact"
   },
-  "include": ["src", "test", "tools"]
+  "include": ["src", "test", "tools", "meter"]
 }
