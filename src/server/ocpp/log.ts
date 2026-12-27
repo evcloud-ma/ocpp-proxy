@@ -2,7 +2,8 @@ import { sql } from '../db.ts';
 import { emit } from '../events.ts';
 
 interface Row { ts: Date; user_id: number; charger_id: number; peer: string; dir: string; kind: string; action: string | null; msg_id: string | null; payload: string }
-let rows: Row[] = [];
+let rows: Row[] = [], size = 0;
+const MAX_ROWS = 20_000, MAX_SIZE = 16_000_000;
 let flushing: Promise<void> = Promise.resolve();
 
 export function logFrame(row: Omit<Row, 'ts'>) {
@@ -12,7 +13,7 @@ export function logFrame(row: Omit<Row, 'ts'>) {
     payload = payload.replace(/("value"\s*:\s*)"[^"]*"/, '$1"***"');
   }
   const full = { ...row, ts: new Date(), payload, msg_id: row.msg_id?.slice(0, 100) ?? null, action: row.action?.slice(0, 100) ?? null };
-  if (rows.length < 20_000) rows.push(full);
+  if (rows.length < MAX_ROWS && size < MAX_SIZE) { rows.push(full); size += payload.length; }
   emit(row.user_id, { type: 'log', entry: full });
 }
 
@@ -20,6 +21,7 @@ export function flushLogs() {
   flushing = flushing.then(async () => {
     while (rows.length) {
       const batch = rows.splice(0, 500);
+      for (const r of batch) size -= r.payload.length;
       const beats = batch.filter((r) => r.action === 'Heartbeat'), others = batch.filter((r) => r.action !== 'Heartbeat');
       try {
         if (others.length) await sql`insert into ocpp_log ${sql(others)}`;

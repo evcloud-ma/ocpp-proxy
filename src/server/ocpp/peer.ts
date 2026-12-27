@@ -18,6 +18,8 @@ export interface PeerHooks {
 }
 interface Pending { id: string; action: string; text: string; timeout: number; resolve(a: Answer): void; reject(e: Error): void }
 
+// How much one side may have open at a time. OCPP allows one call, so this only stops senders that never wait.
+const MAX_OPEN = 50, MAX_OPEN_SIZE = 2_000_000, MAX_QUEUE = 100, MAX_QUEUE_SIZE = 4_000_000;
 const isObject = (v: unknown) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** One OCPP-J connection. Keeps at most one unanswered CALL in flight per direction, as OCPP 1.6J requires. */
@@ -26,7 +28,9 @@ export class Peer {
   private hooks: PeerHooks;
   private queue: Pending[] = [];
   private current: { p: Pending; timer: NodeJS.Timeout } | null = null;
-  private inbound = new Map<string, string>();
+  private queued = 0;
+  private inbound = new Map<string, { action: string; size: number }[]>();
+  private open_ = { calls: 0, size: 0 };
 
   constructor(ws: WebSocket, hooks: PeerHooks) {
     this.ws = ws; this.hooks = hooks;
@@ -38,14 +42,18 @@ export class Peer {
     ws.on('close', () => this.abort());
   }
 
+  /** Whether reading is on hold because too many calls wait for an answer. Nothing can be heard meanwhile, not even a pong. */
+  get paused() { return this.ws.isPaused; }
   get open() { return this.ws.readyState === 1; }
 
   /** Sends a CALL. `raw` forwards an original frame byte for byte. */
   call(action: string, payload: unknown, o: { timeout: number; raw?: string; id?: string }): Promise<Answer> {
     if (!this.open) return Promise.reject(new NoAnswer('Not connected'));
-    const id = o.id ?? crypto.randomUUID();
+    const id = o.id ?? crypto.randomUUID(), body = o.raw ?? JSON.stringify([2, id, action, payload]);
+    if (this.queue.length >= MAX_QUEUE || this.queued + body.length > MAX_QUEUE_SIZE) return Promise.reject(new NoAnswer('Too many messages are waiting already'));
+    this.queued += body.length;
     return new Promise((resolve, reject) => {
-      this.queue.push({ id, action, text: o.raw ?? JSON.stringify([2, id, action, payload]), timeout: o.timeout, resolve, reject });
+      this.queue.push({ id, action, text: body, timeout: o.timeout, resolve, reject });
       this.next();
     });
   }
@@ -55,9 +63,12 @@ export class Peer {
   relay(id: unknown, kind: 'result' | 'error', raw: string) { this.reply(id, kind, raw); }
 
   private reply(id: unknown, kind: Kind, text: string) {
-    const action = this.inbound.get(String(id)) ?? null;
-    this.inbound.delete(String(id));
-    this.send(kind, action, String(id), text);
+    const key = String(id), calls = this.inbound.get(key), call = calls?.shift();
+    if (!call) return; // answered before
+    if (!calls!.length) this.inbound.delete(key);
+    this.open_.calls--; this.open_.size -= call.size;
+    if (this.paused && this.open_.calls < MAX_OPEN / 2 && this.open_.size < MAX_OPEN_SIZE / 2) this.ws.resume();
+    this.send(kind, call.action, key, text);
   }
   private send(kind: Kind, action: string | null, id: string, text: string) {
     if (!this.open) return;
@@ -68,6 +79,7 @@ export class Peer {
     if (this.current || !this.open) return;
     const p = this.queue.shift();
     if (!p) return;
+    this.queued -= p.text.length;
     const timer = setTimeout(() => this.settle((x) => x.reject(new NoAnswer(`No answer to ${p.action} within ${Math.round(p.timeout / 1000)} s`))), p.timeout);
     this.current = { p, timer };
     this.send('call', p.action, p.id, p.text);
@@ -82,10 +94,16 @@ export class Peer {
   }
   private abort() {
     const waiting = this.queue.splice(0);
+    this.queued = 0;
     this.settle((p) => p.reject(new NoAnswer('Connection closed')));
     for (const p of waiting) p.reject(new NoAnswer('Connection closed'));
   }
 
+  private opened(key: string, action: string, text: string) {
+    this.inbound.set(key, [...(this.inbound.get(key) ?? []), { action, size: text.length }]);
+    this.open_.calls++; this.open_.size += text.length;
+    if (this.open_.calls >= MAX_OPEN || this.open_.size >= MAX_OPEN_SIZE) this.ws.pause();
+  }
   private receive(text: string) {
     let m: any;
     try { m = JSON.parse(text); } catch { this.hooks.log('in', 'invalid', null, null, text); return; }
@@ -95,11 +113,11 @@ export class Peer {
     if (m[0] === 2) {
       if (typeof m[2] !== 'string' || !isObject(m[3] ?? {})) {
         this.hooks.log('in', 'invalid', null, key, text);
+        this.opened(key, String(m[2]).slice(0, 100), text);
         return this.error(id, 'FormationViolation', 'Expected [2, id, action, payload]');
       }
       this.hooks.log('in', 'call', m[2], key, text);
-      if (this.inbound.size > 100) this.inbound.clear();
-      this.inbound.set(key, m[2]);
+      this.opened(key, m[2], text);
       return this.hooks.call(id, m[2], m[3] ?? {}, text);
     }
     if (m[0] === 3 || m[0] === 4) {

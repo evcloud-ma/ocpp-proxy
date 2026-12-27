@@ -94,6 +94,7 @@ export class Link {
     ws.on('message', touch); ws.on('pong', touch); ws.on('ping', touch);
     ws.on('error', () => {});
     const ping = setInterval(() => {
+      if (peer.paused) this.alive = Date.now();
       if (Date.now() - this.alive > config.ocpp.deadMs) ws.terminate(); else if (ws.readyState === 1) ws.ping();
     }, config.ocpp.pingMs);
     ws.on('close', () => {
@@ -171,6 +172,7 @@ export class Link {
       const hear = () => { heard = Date.now(); };
       ws.on('message', hear); ws.on('pong', hear); ws.on('ping', hear);
       const ping = setInterval(() => {
+        if (peer!.paused) hear();
         if (Date.now() - heard > config.ocpp.deadMs) ws.terminate(); else if (ws.readyState === 1) ws.ping();
       }, config.ocpp.pingMs);
       ws.on('error', (e) => { error = e.message; });
@@ -541,11 +543,11 @@ export class Link {
 
   private async fromProvider(provider: Peer, id: unknown, action: string, p: any, raw: string) {
     const peer = this.peer;
-    if (!peer?.open) return;
+    if (!peer?.open) return provider.error(id, 'InternalError', 'The charger is offline');
     let forwardRaw: string | undefined = raw, pending: PendingStart | null = null;
     if (action === 'RemoteStartTransaction' && p.idTag) {
       pending = { idTag: String(p.idTag), connectorId: p.connectorId ?? null, route: 'provider', source: 'provider', until: Date.now() + 180_000 };
-      this.pendingStarts.push(pending);
+      this.pendingStarts = [...this.pendingStarts.slice(-19), pending];
     }
     if (action === 'RemoteStopTransaction') {
       const [s] = await sql<Session[]>`select * from sessions where charger_id = ${this.row.id} and route = 'provider' and provider_tx_id = ${int(p.transactionId, -1)} order by active desc, id desc limit 1`;

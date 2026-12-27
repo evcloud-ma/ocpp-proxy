@@ -115,6 +115,7 @@ export function apiRoutes(app: FastifyInstance) {
     const c = await charger(req.user.id, req.params.id), action = str(req.body?.action, 'Action', 1, 50), payload = req.body?.payload ?? {};
     if (!COMMANDS.has(action)) bad('This is not an OCPP 1.6 command.');
     if (typeof payload !== 'object' || Array.isArray(payload)) bad('The payload must be a JSON object.');
+    if (JSON.stringify(payload).length > 100_000) bad('The payload is too large.');
     return { response: await ask(c.id, action, payload) };
   });
 

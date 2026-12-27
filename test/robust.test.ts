@@ -36,3 +36,18 @@ test('an oversized timestamp costs no time', async () => {
   assert.equal(parseTime('2026-01-02T03:04:05.123456789+01:00')?.toISOString(), '2026-01-02T02:04:05.123Z'); assert.equal(parseTime('2026-01-02T03:04:05')?.toISOString(), '2026-01-02T03:04:05.000Z');
   const { c } = await setup(); assert.equal((await c.start('AABB', 0, { timestamp: 'T'.repeat(500_000) })).payload.idTagInfo.status, 'Accepted'); assert.ok(Date.now() - from < 3000);
 });
+
+test('a charger that never waits for an answer is slowed down, and nothing is lost', async () => {
+  const { u, c } = await setup(), other = await setup(), n = 12_000; let answers = 0;
+  c.ws.on('message', () => { answers++; }); const from = answers;
+  for (let i = 0; i < n; i++) c.ws.send(JSON.stringify([2, 'x' + i, 'StatusNotification', { connectorId: 1, status: 'Available', errorCode: 'NoError', info: 'y'.repeat(3000) }]));
+  assert.equal(await other.c.auth('AABB'), 'Accepted'); await sleep(1500);
+  const { readFileSync } = await import('node:fs'), mb = Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${app.proc.pid}/status`, 'utf8'))![1]) / 1024;
+  assert.ok(mb < 260, `${mb} MB`); assert.ok(answers > from); assert.ok(c.ws.bufferedAmount > 0 || answers - from >= n, 'nothing held back');
+  assert.equal(await other.c.auth('AABB'), 'Accepted'); await healthy(); c.close(); assert.ok(u);
+});
+test('commands do not pile up for a charger that does not answer', async () => {
+  const { u, id, c } = await setup(); c.on.Reset = () => undefined;
+  const all = await Promise.all(Array.from({ length: 130 }, () => u.req('POST', `/api/chargers/${id}/command`, { action: 'Reset', payload: { type: 'Soft' } }).then((r) => { if (/waiting already/.test(r.body.error)) c.close(); return r; })));
+  assert.ok(all.some((r) => /waiting already/.test(r.body.error))); await healthy();
+});
