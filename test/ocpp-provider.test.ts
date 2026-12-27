@@ -200,20 +200,26 @@ test('a tag the provider never accepted cannot start while it is down', async ()
 test('a queued session that the provider refuses is stopped', async () => {
   const { u, p, c } = await setup(); await c.auth('GOOD');
   await p.down(); await until(async () => (await linkOf(u)).link.provider === 'down');
-  const tx = (await c.start('GOOD')).payload.transactionId;
+  const tx = (await c.start('GOOD')).payload.transactionId; let no = 1;
+  c.on.RemoteStopTransaction = () => ({ status: no-- > 0 ? 'Rejected' : 'Accepted' });
   p.accepted.clear(); await p.listen();
-  await until(() => c.of('RemoteStopTransaction').length === 1, 'the stop');
+  await until(() => c.of('RemoteStopTransaction').length === 2, 'the repeated stop'); await sleep(500); assert.equal(c.of('RemoteStopTransaction').length, 2);
+  assert.deepEqual((await u.sessions())[0].review, ['not-authorized']);
   assert.equal(c.of('RemoteStopTransaction')[0]!.payload.transactionId, tx);
 });
 
-test('messages the provider keeps refusing do not block the queue', async () => {
+for (const code of ['FormationViolation', 'InternalError', null]) test(`a message that the provider ${code ? 'refuses with ' + code : 'never answers'} is tried again, holds up no other session, and is reported when given up`, async () => {
   const { u, p, c } = await setup();
   const tx = (await c.start('GOOD')).payload.transactionId;
   let n = 0;
-  p.on.StopTransaction = (_x, i) => { n++; return `[4,"${i}","InternalError","",{}]`; };
+  p.on.StopTransaction = (x, i) => { if (x.meterStop !== 1100) return {}; n++; return code ? `[4,"${i}","${code}","",{}]` : undefined; };
   assert.equal((await c.stop(tx, 1100)).type, 3);
-  await until(async () => n >= 4 && (await linkOf(u)).queued === 0, 'the queue to give up', 9000);
-  assert.equal((await c.start('GOOD')).payload.transactionId, 101);
+  await until(() => n >= 2, 'the next try');
+  const two = (await c.start('GOOD')).payload.transactionId; if (code !== 'FormationViolation') assert.equal((await linkOf(u)).queued, 1);
+  assert.equal(two, 101); await c.stop(two, 3000);
+  const beat = setInterval(() => void c.call('Heartbeat').catch(() => {}), 300);
+  await until(async () => (await linkOf(u)).queued === 0, 'the queue to give up', 25_000); clearInterval(beat);
+  assert.ok(n >= 4); const list = await u.sessions(); assert.deepEqual([list[1].review, list[0].review], [['provider-lost'], []]);
 });
 
 test('a provider number already in use on the charger is translated', async () => {

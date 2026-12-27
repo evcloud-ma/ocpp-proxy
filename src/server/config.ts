@@ -32,6 +32,9 @@ export const config = {
     providerTimeoutMs: Number(env.OCPP_PROVIDER_TIMEOUT_MS ?? 20_000),
     providerConnectMs: Number(env.OCPP_PROVIDER_CONNECT_MS ?? 10_000),
     providerRetryMs: Number(env.OCPP_PROVIDER_RETRY_MS ?? 5_000),
+    /** The first wait before a message that the provider did not take is sent again. It doubles each time. */
+    queueRetryMs: Number(env.OCPP_QUEUE_RETRY_MS ?? 10_000),
+    queueGiveUpMs: Number(env.OCPP_QUEUE_GIVE_UP_MS ?? 24 * 3600_000),
     chargerTimeoutMs: Number(env.OCPP_CHARGER_TIMEOUT_MS ?? 45_000),
     /** How long after a connection the charger is asked what it supports. */
     discoverMs: Number(env.OCPP_DISCOVER_MS ?? 5_000),

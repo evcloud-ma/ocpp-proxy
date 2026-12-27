@@ -34,6 +34,8 @@ interface Tag { id: number; uid: string; name: string; route: 'local' | 'provide
 interface PendingStart { idTag: string; connectorId: number | null; route: 'local' | 'provider'; source: 'app' | 'provider'; until: number }
 interface Resolved { route: 'local' | 'provider'; status: string; tag: Tag | null; pending: PendingStart | null }
 
+/** Answers that mean the provider will never take this message, however often it is sent. */
+const FINAL = /^(FormationViolation|FormatViolation|PropertyConstraintViolation|Occurr?enceConstraintViolation|TypeConstraintViolation|ProtocolError|NotImplemented|NotSupported)$/;
 const same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
 const int = (v: unknown, d = 0) => { const n = Number(v); return Number.isFinite(n) ? Math.trunc(n) : d; };
 const num = (v: unknown) => { const n = Number.parseFloat(String(v)); return Number.isFinite(n) ? n : null; };
@@ -43,6 +45,11 @@ const SECRET = /authorizationkey|password|secret/i;
 /** States that say a connector is in use. Free and faulty connectors are always reported as they are. */
 const IN_USE = new Set(['Preparing', 'Charging', 'SuspendedEV', 'SuspendedEVSE', 'Finishing']);
 const text = (v: unknown, max = 255) => (v == null ? null : String(v).replaceAll('\u0000', '').slice(0, max));
+
+/** The longest wait before a queued message is tried again. */
+const MAX_WAIT = 3600_000;
+/** The messages of one session stay in order. Those of others do not wait for them. */
+const FIRST = sql`not exists (select 1 from provider_queue b where b.session_id = provider_queue.session_id and b.id < provider_queue.id)`;
 
 /** A charger and its provider connection. Lives as long as the process, across reconnects. */
 export class Link {
@@ -60,6 +67,7 @@ export class Link {
   private retries = 0;
   /** Messages in a row that the provider left without an answer, also across its connections. */
   private silent = 0;
+  private answeredAt = 0;
   /** Set from the moment the provider is connected until it heard a boot that it missed. Other messages wait for it. */
   private booting: { over: Promise<void>; end: () => void } | null = null;
   private spoke = false;
@@ -238,7 +246,7 @@ export class Link {
     const p = this.provider;
     if (!p) throw new NoAnswer('Provider not available');
     const timeout = Math.min(config.ocpp.providerTimeoutMs, this.silent ? 3000 : action === 'Heartbeat' || action === 'StatusNotification' ? 5000 : Infinity);
-    const answered = () => { if (this.provider === p) this.silent = this.retries = 0; };
+    const answered = () => { this.answeredAt = Date.now(); if (this.provider === p) this.silent = this.retries = 0; };
     try { const a = await p.call(action, payload, { timeout, ...o }); answered(); return a; } catch (e) {
       if (e instanceof CallError) answered();
       else if (e instanceof NoAnswer && e.late && this.provider === p && ++this.silent >= MAX_SILENT) p.ws.terminate();
@@ -289,11 +297,11 @@ export class Link {
       }
     }
     for (;;) {
-      const [q] = await sql`select * from provider_queue where charger_id = ${this.row.id} order by id limit 1`;
+      const [q] = await sql`select * from provider_queue where charger_id = ${this.row.id} and next_at <= now() and ${FIRST} order by id limit 1`;
       if (!q) return;
       const [s] = q.session_id ? await sql<Session[]>`select * from sessions where id = ${q.session_id}` : [];
       const drop = () => sql`delete from provider_queue where id = ${q.id}`;
-      // Its StartTransaction was refused for good, so there is no transaction to report on.
+      // Its StartTransaction never got through, so there is no transaction to report on.
       if (q.action !== 'StartTransaction' && s && s.provider_tx_id == null) { await drop(); continue; }
       const payload = s && q.action !== 'StartTransaction' ? { ...q.payload, transactionId: s.provider_tx_id } : q.payload;
       try {
@@ -303,15 +311,41 @@ export class Link {
           await sql`update sessions set provider_tx_id = ${int(a.payload.transactionId)}, auth_status = ${status} where id = ${s.id}`;
           if (status !== 'Accepted') {
             const [now] = await sql`select active from sessions where id = ${s.id}`;
-            if (now?.active) this.command('RemoteStopTransaction', { transactionId: s.tx_id }).catch(() => {});
+            await this.flag(s, 'not-authorized');
+            if (now?.active) void this.stopRefused(s).catch((e) => console.error('Stop of a refused session:', e));
           }
         }
         await drop();
       } catch (e) {
-        if (!(e instanceof CallError)) throw e;
-        if (q.attempts >= 2) { console.warn(`Provider refused ${q.action} for charger ${this.row.id} three times; dropped`); await drop(); }
-        else { await sql`update provider_queue set attempts = attempts + 1 where id = ${q.id}`; await new Promise((r) => setTimeout(r, 1000)); }
+        if (!(e instanceof CallError || (e instanceof NoAnswer && e.late))) throw e;
+        // Without an answer it only counts as refused if the provider does answer other messages.
+        const old = q.tried_at && Date.now() - q.tried_at.getTime() > config.ocpp.queueGiveUpMs;
+        const lost = e instanceof CallError ? old || (FINAL.test(e.code) && q.attempts >= 2) : old && this.answeredAt > Date.now() - 2 * MAX_WAIT;
+        if (lost) { await drop(); await this.giveUp(q.action, (e as Error).message, s ?? null); continue; }
+        const wait = Math.min(MAX_WAIT, config.ocpp.queueRetryMs * 2 ** Math.min(q.attempts, 12));
+        await sql`update provider_queue set attempts = attempts + 1, tried_at = coalesce(tried_at, now()), next_at = now() + make_interval(secs => ${wait / 1000}) where id = ${q.id}`;
       }
+    }
+  }
+  private async flag(s: Session, reason: string) {
+    await sql`update sessions set review = array_append(review, ${reason}) where id = ${s.id} and not ${reason} = any(review)`;
+    emit(this.row.user_id, { type: 'session', id: s.id });
+  }
+  /** The provider did not take a message for good: the owner has to settle it there. */
+  private async giveUp(action: string, why: string, s: Session | null) {
+    console.warn(`Provider did not take ${action} for charger ${this.row.id}: ${why}`);
+    if (s) await this.flag(s, 'provider-lost');
+    notify(this.row.user_id, 'provider_lost', { subject: `Your provider did not take a session on ${this.row.name}`, lines: [
+      `The provider of ${this.row.name} did not take this message: ${action} (${why}).`, ...(s ? [`Session: connector ${s.connector_id}, started ${s.started_at.toISOString().slice(0, 16).replace('T', ' ')} UTC`] : []),
+      'Its own record of this session may be missing or incomplete, and it may not bill it correctly.'] });
+  }
+  /** Ends a session that the provider refused afterwards. A charger that says no is asked again. */
+  private async stopRefused(s: Session) {
+    for (let i = 0; i < 6; i++) {
+      const [now] = await sql`select active from sessions where id = ${s.id}`;
+      if (!now?.active) return;
+      try { if ((await this.command('RemoteStopTransaction', { transactionId: s.tx_id })).status === 'Accepted') return; } catch (e) { if (!(e instanceof CallError || e instanceof NoAnswer)) throw e; }
+      await new Promise((r) => setTimeout(r, config.ocpp.queueRetryMs * 2 ** i));
     }
   }
   private async enqueue(action: string, payload: unknown, session: Session | null) {
@@ -340,11 +374,12 @@ export class Link {
     // Not awaited: a charger that does not answer must not hold up the others.
     if (!this.usable || this.syncing) return;
     const [late] = await sql`select 1 from connectors where charger_id = ${this.row.id} and provider_dirty and updated_at < now() - interval '5 seconds' limit 1`;
-    if (late || !(await this.queueEmpty())) await this.sync();
+    if (late || (await this.waiting())) await this.sync();
   }
-  private async queueEmpty() {
-    const [r] = await sql`select 1 from provider_queue where charger_id = ${this.row.id} limit 1`;
-    return !r;
+  /** Whether messages have to go first: any that is due, or an earlier one of the same session. */
+  private async waiting(s: Session | null = null) {
+    const [r] = await sql`select 1 from provider_queue where charger_id = ${this.row.id} and (next_at <= now() and ${FIRST} ${s ? sql`or session_id = ${s.id}` : sql``}) limit 1`;
+    return r !== undefined;
   }
 
   // ---- charger to provider ----
@@ -374,8 +409,8 @@ export class Link {
   private async deliver(peer: Peer, id: unknown, action: string, payload: any, raw: string, session: Session | null, durable: boolean) {
     await this.ready();
     const mapped = session && session.provider_tx_id !== session.tx_id;
-    if (this.usable && !(await this.queueEmpty())) await Promise.race([this.sync(), new Promise((r) => setTimeout(r, 5000))]);
-    if (this.usable && (await this.queueEmpty()) && !(session && session.provider_tx_id == null)) {
+    if (this.usable && (await this.waiting(session))) await Promise.race([this.sync(), new Promise((r) => setTimeout(r, 5000))]);
+    if (this.usable && !(await this.waiting(session)) && !(session && session.provider_tx_id == null)) {
       try {
         const a = await this.forward(id, action, mapped ? { ...payload, transactionId: session.provider_tx_id } : payload, mapped ? undefined : raw);
         return peer.relay(id, 'result', a.raw);
@@ -544,8 +579,8 @@ export class Link {
     }
 
     await this.ready();
-    if (this.usable && !(await this.queueEmpty())) await Promise.race([this.sync(), new Promise((x) => setTimeout(x, 5000))]);
-    if (this.usable && (await this.queueEmpty())) {
+    if (this.usable && (await this.waiting())) await Promise.race([this.sync(), new Promise((x) => setTimeout(x, 5000))]);
+    if (this.usable && !(await this.waiting())) {
       try {
         const a = await this.forward(id, 'StartTransaction', p, raw);
         const status = a.payload.idTagInfo?.status ?? 'Accepted', providerTx = Number(a.payload.transactionId);

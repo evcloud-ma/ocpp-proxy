@@ -146,6 +146,9 @@ alter table users add column report_header text not null default '', add column 
 `, `
 -- What the provider still has to hear or said about the last boot: 'unseen', 'Pending' or 'Rejected'. Null when it accepted it.
 alter table chargers add column provider_boot text;
+`, `
+-- When a waiting message may be sent again, and when the provider first failed to take it.
+alter table provider_queue add column next_at timestamptz not null default now(), add column tried_at timestamptz;
 `];
 
 export async function migrate() {
