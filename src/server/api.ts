@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { config } from './config.ts';
 import { encrypt, hashPassword, sha256 } from './crypto.ts';
 import { sql } from './db.ts';
-import { subscribe } from './events.ts';
+import { openStream, subscribe } from './events.ts';
 import { bad, date, Failure, id, missing, opt, str } from './http.ts';
 import { assertPublicHost, IDENTITY, linkOf, reloadCharger } from './ocpp/gateway.ts';
 import { flushLogs } from './ocpp/log.ts';
@@ -277,12 +277,10 @@ export function apiRoutes(app: FastifyInstance) {
     return (await sql`${from('ocpp_log')} union all ${from('heartbeat_log')}`)[0] ?? missing('Message');
   });
 
-  const streams = new Map<number, number>();
   app.get('/api/events', (req, reply) => {
     const u = req.user.id, raw = reply.raw;
     if (raw.destroyed) return reply.hijack(); // gone before we got here
-    if ((streams.get(u) ?? 0) >= 20) throw new Failure(429, 'Too many open windows.');
-    streams.set(u, (streams.get(u) ?? 0) + 1);
+    const release = openStream(u, req.sessionHash, () => finish()) ?? (() => { throw new Failure(429, 'Too many open windows.'); })();
     reply.hijack();
     raw.on('error', () => {});
     raw.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
@@ -290,7 +288,7 @@ export function apiRoutes(app: FastifyInstance) {
     const stop = subscribe(u, (e) => { if (raw.writableLength < 1_000_000) raw.write(`data: ${JSON.stringify(e)}\n\n`); });
     const beat = setInterval(() => raw.write(': \n\n'), 25_000);
     let open = true;
-    const done = () => { if (!open) return; open = false; stop(); clearInterval(beat); clearTimeout(end); streams.set(u, streams.get(u)! - 1); };
+    const done = () => { if (!open) return; open = false; stop(); clearInterval(beat); clearTimeout(end); release(); };
     // Ends now and then so that a signed-out or removed user does not keep listening.
     // Nothing may be written after the end, and a slow reader may take a while to close.
     const finish = () => { done(); raw.end(); setTimeout(() => raw.destroy(), 10_000).unref(); };

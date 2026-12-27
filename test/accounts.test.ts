@@ -39,3 +39,17 @@ test('two-factor codes cannot be guessed, and the owner is told', async () => {
   assert.throws(() => execFileSync(process.execPath, ['src/server/cli/reset-2fa.ts', 'nobody'], { env: app.env }));
   assert.match(execFileSync(process.execPath, ['src/server/cli/reset-2fa.ts', u.name.toUpperCase()], { env: app.env, encoding: 'utf8' }), /is off for/); assert.deepEqual((await login(u.name, {}, '4.4.5.3')).body, { ok: true });
 });
+
+test('API keys can be revoked along with a password change or reset, and open streams end', async () => {
+  const u = await app.user(), key = async (name: string) => (await u.ok('POST', '/api/me/keys', { name })).key, a = await key('a'), b = await key('b'), ids = (await u.ok('GET', '/api/me/keys')).map((k: any) => k.id);
+  const works = async (k: string) => (await fetch(app.url + '/api/me', { headers: { authorization: `Bearer ${k}` } })).status;
+  const stream = async (headers: Record<string, string>) => { const s = { open: true }, r = await fetch(app.url + '/api/events', { headers }); void (async () => { for await (const _ of r.body!); s.open = false; })().catch(() => { s.open = false; }); return s; };
+  const other = (await login(u.name)).c, sa = await stream({ authorization: `Bearer ${a}` }), sb = await stream({ authorization: `Bearer ${b}` }), so = await stream({ cookie: other.cookie }), mine = await stream({ cookie: u.cookie });
+  assert.equal((await u.req('POST', '/api/me/password', { current: 'wrong', password: 'another horse', revoke_keys: ids })).status, 400); assert.equal(await works(a), 200);
+  await u.ok('POST', '/api/me/password', { current: 'correct horse', password: 'another horse', revoke_keys: [ids[0]] });
+  assert.deepEqual([await works(a), await works(b)], [401, 200]); await until(() => !sa.open && !so.open, 'the streams to end'); assert.ok(sb.open && mine.open);
+  const out = await stream({ cookie: u.cookie }); await u.ok('POST', '/api/auth/logout'); await until(() => !out.open && !mine.open, 'signed out'); assert.ok(sb.open);
+  const token = async () => { const n = mailsTo(u.name).length; await u.ok('POST', '/api/auth/forgot', { email: `${u.name}@example.com` }); return (await until(() => mailsTo(u.name)[n], 'the email')).match(/reset\?token=([\w-]+)/)![1]; };
+  await u.ok('POST', '/api/auth/reset', { token: await token(), password: 'third horse!' }); assert.equal(await works(b), 200);
+  await u.ok('POST', '/api/auth/reset', { token: await token(), password: 'fourth horse', revoke_keys: true }); assert.equal(await works(b), 401); await until(() => !sb.open);
+});

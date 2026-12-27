@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { config } from './config.ts';
 import { checkTotp, decrypt, encrypt, hashPassword, newTotpSecret, sha256, token, verifyPassword } from './crypto.ts';
 import { sql } from './db.ts';
+import { endStreams } from './events.ts';
 import { sendMail } from './mail.ts';
 import { NOTIFICATIONS } from './notify.ts';
 import { SLUG } from './ocpp/gateway.ts';
@@ -37,6 +38,7 @@ export async function findKeyUser(req: FastifyRequest, key: string) {
   if (u.stale) await sql`update api_keys set last_used_at = now() where id = ${u.key_id}`;
   const route = req.routeOptions.url ?? '';
   if (route.startsWith('/api/auth/') || (route.startsWith('/api/me') && !(route === '/api/me' && req.method === 'GET'))) throw new Failure(403, 'An API key cannot change the account. Sign in to the app for this.');
+  req.sessionHash = `key:${u.key_id}`;
   return u;
 }
 
@@ -148,6 +150,8 @@ export function publicAuthRoutes(app: FastifyInstance) {
     if (!r) bad('This link is not valid any more. Ask for a new one.');
     await sql`update users set password = ${hash} where id = ${r!.user_id}`;
     await sql`delete from auth_sessions where user_id = ${r!.user_id}`;
+    if (req.body?.revoke_keys === true) await sql`delete from api_keys where user_id = ${r!.user_id}`;
+    endStreams(r!.user_id, (who) => !who.startsWith('key:') || req.body?.revoke_keys === true);
     return { ok: true };
   });
 }
@@ -160,6 +164,7 @@ export function accountRoutes(app: FastifyInstance) {
   app.get('/api/me', async (req) => publicUser(req.user));
   app.post('/api/auth/logout', async (req, reply) => {
     await sql`delete from auth_sessions where token_hash = ${req.sessionHash}`;
+    endStreams(req.user.id, (who) => who === req.sessionHash);
     reply.header('set-cookie', setCookie('', 0));
     return { ok: true };
   });
@@ -176,9 +181,12 @@ export function accountRoutes(app: FastifyInstance) {
     return publicUser((await sql<User[]>`select * from users where id = ${req.user.id}`)[0]!);
   });
   app.post<{ Body: Record<string, any> }>('/api/me/password', async (req) => {
+    const keys = (Array.isArray(req.body?.revoke_keys) ? req.body.revoke_keys : []).slice(0, 50).map((k: unknown) => id(k, 'Key'));
     await confirm(req, req.body?.current);
     await sql`update users set password = ${await hashPassword(checkPassword(req.body?.password))} where id = ${req.user.id}`;
     await sql`delete from auth_sessions where user_id = ${req.user.id} and token_hash <> ${req.sessionHash}`;
+    if (keys.length) await sql`delete from api_keys where user_id = ${req.user.id} and id in ${sql(keys)}`;
+    endStreams(req.user.id, (who) => who !== req.sessionHash && (!who.startsWith('key:') || keys.includes(Number(who.slice(4)))));
     return { ok: true };
   });
   app.get('/api/me/keys', async (req) => sql`select id, name, hint, created_at, last_used_at from api_keys where user_id = ${req.user.id} order by id`);
@@ -189,7 +197,12 @@ export function accountRoutes(app: FastifyInstance) {
     await sql`insert into api_keys ${sql({ user_id: req.user.id, name, token_hash: sha256(key), hint: key.slice(-4) })}`;
     return { key }; // only its hash is kept
   });
-  app.delete<{ Params: { id: string } }>('/api/me/keys/:id', async (req) => ((await sql`delete from api_keys where id = ${id(req.params.id, 'Key')} and user_id = ${req.user.id}`).count ? { ok: true } : missing('Key')));
+  app.delete<{ Params: { id: string } }>('/api/me/keys/:id', async (req) => {
+    const k = id(req.params.id, 'Key');
+    if (!(await sql`delete from api_keys where id = ${k} and user_id = ${req.user.id}`).count) missing('Key');
+    endStreams(req.user.id, (who) => who === `key:${k}`);
+    return { ok: true };
+  });
   app.post('/api/me/totp/setup', async (req) => {
     if (req.user.totp_enabled) bad('Two-factor authentication is already on.');
     const secret = newTotpSecret(), host = new URL(config.publicUrl).hostname;

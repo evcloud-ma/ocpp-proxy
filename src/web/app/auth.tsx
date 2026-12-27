@@ -43,8 +43,9 @@ export function Forgot() {
 export function Reset() {
   return (
     <div class="auth"><h1>Choose a new password</h1><p class="lead">This signs you out on every device.</p>
-      <Form submit="Save password" onSubmit={async (f) => { await api('POST', '/auth/reset', { password: f.password, token: new URLSearchParams(location.search).get('token') ?? '' }); go('/app/login'); }}>
+      <Form submit="Save password" onSubmit={async (f) => { await api('POST', '/auth/reset', { password: f.password, token: new URLSearchParams(location.search).get('token') ?? '', revoke_keys: 'revoke' in f }); go('/app/login'); }}>
         <Field label="New password" hint="At least 10 characters."><input class="input" name="password" type="password" autocomplete="new-password" minLength={10} required autofocus /></Field>
+        <label class="check"><input type="checkbox" name="revoke" /><span>Also delete all my API keys<span class="sub">Do this if someone else may have used your account. Otherwise they keep working.</span></span></label>
       </Form></div>
   );
 }

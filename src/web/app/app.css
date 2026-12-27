@@ -188,3 +188,5 @@ dialog .toast{position:static;margin-top:1rem}
 .paper h3{font-size:1.125rem;color:inherit}
 .paper ul{list-style:disc;padding-inline-start:1.25rem}
 .paper a{color:inherit}
+.picks-keys{border:0;padding:0;margin:0;display:grid;gap:.5rem}
+.picks-keys legend{font-weight:500;padding:0;margin-bottom:.375rem}

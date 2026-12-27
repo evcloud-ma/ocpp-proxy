@@ -14,8 +14,21 @@ function TwoFactor({ me, changed }: { me: Any; changed: () => Promise<void> }) {
 }
 
 const copy = async (text: string) => { await navigator.clipboard.writeText(text); toast('Copied.'); };
-function Keys() {
-  const { data, error, reload } = useData<Any[]>('/me/keys'), [fresh, setFresh] = useState<string | null>(null), url = `${location.origin}/api`;
+/** A new password signs out other devices, but API keys only go when they are picked here. */
+function Password({ keys, reload }: { keys: Any[]; reload: () => Promise<void> }) {
+  return <Form submit="Change password" onSubmit={async (f, el) => {
+    const revoke_keys = keys.filter((k) => `key-${k.id}` in f).map((k) => k.id);
+    await api('POST', '/me/password', { current: f.current, password: f.password, revoke_keys }); el.reset(); await reload();
+    toast(`Password changed. Other devices were signed out.${revoke_keys.length ? ` Deleted ${revoke_keys.length === 1 ? 'one API key' : `${revoke_keys.length} API keys`}.` : ''}`);
+  }}>
+    <Field label="Current password"><input class="input" name="current" type="password" autocomplete="current-password" required /></Field>
+    <Field label="New password" hint="At least 10 characters."><input class="input" name="password" type="password" autocomplete="new-password" minLength={10} required /></Field>
+    {keys.length > 0 && <fieldset class="picks-keys"><legend class="small">Also delete these API keys</legend>{keys.map((k) => <label class="check" key={k.id}><input type="checkbox" name={`key-${k.id}`} /><span>{k.name}<span class="sub">Ends with {k.hint}. {k.last_used_at ? `Used ${ago(k.last_used_at)}` : 'Never used'}.</span></span></label>)}
+      <span class="hint">Keys keep working after a password change. Delete them if someone else may have used your account.</span></fieldset>}
+  </Form>;
+}
+function Keys({ keys: { data, error, reload } }: { keys: { data: Any[] | null; error: string | null; reload: () => Promise<void> } }) {
+  const [fresh, setFresh] = useState<string | null>(null), url = `${location.origin}/api`;
   if (!data) return <Loading error={error} />;
   return (
     <div class="stack">
@@ -80,7 +93,7 @@ function Report({ me, changed }: { me: Any; changed: () => Promise<void> }) {
 }
 
 export function Account({ me, changed }: { me: Any; changed: () => Promise<void> }) {
-  const [email, setEmail] = useState(me.email);
+  const [email, setEmail] = useState(me.email), keys = useData<Any[]>('/me/keys');
   const zones: string[] = (Intl as any).supportedValuesOf?.('timeZone') ?? [me.timezone];
   return (
     <>
@@ -93,8 +106,8 @@ export function Account({ me, changed }: { me: Any; changed: () => Promise<void>
       <section class="split block" id="report-texts"><header><h2>PDF report</h2></header><Report me={me} changed={changed} /></section>
       <section class="split block"><header><h2>Email me when</h2></header><Form submit="Save email choices" onSubmit={async (f) => { await api('PATCH', '/me', { notify: Object.fromEntries(NOTES.map(([k]) => [k, k in f])) }); await changed(); toast('Email choices saved.'); }}>{NOTES.map(([k, label, hint]) => <label class="check"><input type="checkbox" name={k} defaultChecked={me.notify[k]} /><span>{label}{hint && <span class="sub">{hint}</span>}</span></label>)}</Form></section>
       <section class="split block"><header><h2>Two-factor authentication</h2></header><div><TwoFactor me={me} changed={changed} /></div></section>
-      <section class="split block"><header><h2>Password</h2></header><Form submit="Change password" onSubmit={async (f, el) => { await api('POST', '/me/password', f); el.reset(); toast('Password changed. Other devices were signed out.'); }}><Field label="Current password"><input class="input" name="current" type="password" autocomplete="current-password" required /></Field><Field label="New password" hint="At least 10 characters."><input class="input" name="password" type="password" autocomplete="new-password" minLength={10} required /></Field></Form></section>
-      <section class="split block" id="api"><header><h2>API keys</h2></header><Keys /></section>
+      <section class="split block"><header><h2>Password</h2></header><Password keys={keys.data ?? []} reload={keys.reload} /></section>
+      <section class="split block" id="api"><header><h2>API keys</h2></header><Keys keys={keys} /></section>
     </>
   );
 }
