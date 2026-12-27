@@ -830,16 +830,21 @@ export class Link {
     });
   }
   /** Resumes a session on hold. `released` tells whether the charger really let go. */
-  async resume(connector: number): Promise<{ refused: string | null; released: boolean }> {
+  async resume(connector: number): Promise<{ refused: string | null; released: boolean; limit_a?: number }> {
     const s = await this.activeOn(connector);
     if (!s) return { refused: 'No session is running on this connector.', released: false };
     // Lifting the pause brings back the limits that the charger keeps.
-    if (await this.oneByOne(() => this.clearProfile(connector, 'pause')) && await this.released(connector)) { this.reportSoon(connector, s); return { refused: null, released: true }; }
-    // The charger paused by itself: ask outright for the current it last offered in this session.
-    const refused = this.refusal([await this.oneByOne(async () => this.setProfile(connector, 'session', await this.ampsOffered(s) ?? 6, s, await this.phasesUsed(s)))]);
+    if (await this.oneByOne(() => this.clearProfile(connector, 'pause'))) { const released = await this.released(connector); this.reportSoon(connector, s); return { refused: null, released }; }
+    // There was no pause of ours. If the charger holds the session back by itself, ask outright for the current it last offered
+    // in this session. That becomes the limit of the session, so it is never made up, and the answer tells it.
+    const [k] = await sql`select status from connectors where charger_id = ${this.row.id} and connector_id = ${connector}`;
+    if (k?.status !== 'SuspendedEVSE' && s.offered_a !== 0) return { refused: 'The charger is not holding this session back.', released: false };
+    const amps = await this.ampsOffered(s), phases = await this.phasesUsed(s);
+    if (!amps || (this.watts && !phases)) return { refused: 'The charger holds this session back by itself, and never reported the current it offers. Choose a charging current to ask for it.', released: false };
+    const refused = this.refusal([await this.oneByOne(() => this.setProfile(connector, 'session', amps, s, phases))]);
     const released = !refused && await this.released(connector);
     this.reportSoon(connector, s);
-    return { refused, released };
+    return { refused, released, limit_a: amps };
   }
   /** The current that the charger offers now, or last offered in this session. Rounded down, never up. */
   private async ampsOffered(s: Session | null): Promise<number | undefined> {

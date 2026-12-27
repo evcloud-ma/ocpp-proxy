@@ -128,11 +128,17 @@ test('resuming a session that the charger paused by itself', async () => {
   await offer(c, tx, 11, [10.8, 0, 0]); await offer(c, tx, 0); await c.status(1, 'SuspendedEVSE');
   // This charger keeps to its own rules: accepted, but nothing happens, and the app says so.
   c.on.SetChargingProfile = () => ({ status: 'Accepted' });
-  assert.deepEqual((await limits({ paused: false })).body, { ok: true, released: false });
+  assert.deepEqual((await limits({ paused: false })).body, { ok: true, released: false, limit_a: 11 });
   assert.deepEqual([profiles().at(-1).chargingProfilePurpose, period(profiles().at(-1)).limit], ['TxProfile', 11]); // what it offered last, never more
   c.on.SetChargingProfile = () => { setTimeout(() => void c.status(1, 'Charging'), 100); return { status: 'Accepted' }; };
-  assert.deepEqual((await limits({ paused: false })).body, { ok: true, released: true });
+  assert.deepEqual((await limits({ paused: false })).body, { ok: true, released: true, limit_a: 11 });
   await c.status(1, 'SuspendedEVSE'); c.on.SetChargingProfile = () => ({ status: 'Rejected' }); assert.equal((await limits({ paused: false })).status, 409);
+});
+
+test('resuming never makes up a current', async () => {
+  const { c, known, limits, profiles } = await setup((c) => { c.on.ClearChargingProfile = () => ({ status: 'Unknown' }); }); await known(); await c.start('AABB'); await c.status(1, 'Charging');
+  assert.match((await limits({ paused: false })).body.error, /not holding/); await c.status(1, 'SuspendedEVSE'); assert.match((await limits({ paused: false })).body.error, /Choose a charging current/); assert.equal(profiles().length, 0);
+  c.on.ClearChargingProfile = () => ({ status: 'Accepted' }); assert.deepEqual((await limits({ paused: false })).body, { ok: true, released: false }); assert.equal(profiles().length, 0); // the pause is gone, the rest is up to the charger
 });
 
 test('limits adapt to the charger: watts, relative profiles, refusal and no support', async () => {

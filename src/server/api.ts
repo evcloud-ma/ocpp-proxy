@@ -155,9 +155,9 @@ export function apiRoutes(app: FastifyInstance) {
     if (change.limit_a === null && change.phases) bad('Remove the limits, or choose phases, not both at once.');
     const l = live(c.id), n = id(req.params.n, 'Connector');
     if (b.paused === false) {
-      const { refused, released } = await answered(l.resume(n));
+      const { refused, ...done } = await answered(l.resume(n));
       if (refused) throw new Failure(409, refused);
-      return { ok: true, released };
+      return { ok: true, ...done };
     }
     if (!Object.keys(change).length) bad('Nothing to change.');
     const { refused, ...done } = await answered(l.setLimits(n, change));

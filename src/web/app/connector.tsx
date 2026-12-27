@@ -62,7 +62,7 @@ function Amps({ offered, waiting, stamp, running, onSet }: { offered: number | n
 }
 
 function Controls({ c, k, s }: { c: Any; k: Any; s?: Any }) {
-  const can = abilities(c), n = k.connector_id, held = k.status === 'SuspendedEVSE' || s?.offered_a === 0, out = k.status === 'Unavailable';
+  const can = abilities(c), n = k.connector_id, held = k.status === 'SuspendedEVSE' || (s?.offered_a === 0 && k.status !== 'SuspendedEV'), out = k.status === 'Unavailable';
   const flows: number[] = (s?.currents ?? []).filter((a: number | null) => a != null), used = flows.length > 1 ? flows.filter((a) => a > 0.5).length : 0;
   // The charger gets both values at once. What neither it nor the owner said yet has to be chosen first, so the other one waits.
   const [wanted, setWanted] = useState<{ limit_a?: number; phases?: number }>({}), choosePhases = can.phases !== false || can.watts;
@@ -85,7 +85,7 @@ function Controls({ c, k, s }: { c: Any; k: Any; s?: Any }) {
       {can.limits && choosePhases && <Choice label="Phases" current={wanted.phases ? wanted.phases : used ? (used === 1 ? 1 : 3) : null} options={[[1, '1 phase'], [3, '3 phases']]} hint={wanted.limit_a && !wanted.phases ? `Choose the phases to send the limit of ${wanted.limit_a} A.` : wanted.phases && !wanted.limit_a ? 'Choose the charging current to send this to the charger.' : `${used ? 'Marked: what the car draws on right now, as reported by the charger.' : 'The charger reports the phases while the car draws current.'}${can.phases ? '' : ' It does not say whether it can switch, so check the result.'}`}
         onPick={(v) => limit({ phases: v })} />}
       <div class="row">
-        {can.limits && s && (held ? <Button key="resume" onClick={async () => { const { released } = await api('POST', `/chargers/${c.id}/connectors/${n}/limits`, { paused: false }); toast(released ? 'The charger allows charging again.' : 'The charger accepted this but still holds charging back. One of its own settings or schedules may be the reason.'); }}>Resume charging</Button>
+        {can.limits && s && (held ? <Button key="resume" onClick={async () => { const { released, limit_a } = await api('POST', `/chargers/${c.id}/connectors/${n}/limits`, { paused: false }); toast(released ? `The charger allows charging again${limit_a ? `, with a limit of ${limit_a} A for this session` : ''}.` : 'The charger accepted this but still holds charging back. One of its own settings or schedules may be the reason.'); }}>Resume charging</Button>
           : <Button key="pause" onClick={() => set({ paused: true }, 'The charger accepted the pause.')}>Pause charging</Button>)}
         {can.unlock && <Button onClick={async () => { if (!s || confirm('Unlocking the cable ends the running session on most chargers. Continue?')) await send(c, 'UnlockConnector', { connectorId: n }, 'Cable unlocked.'); }}>Unlock cable</Button>}
         {can.availability && <Button onClick={() => send(c, 'ChangeAvailability', { connectorId: n, type: out ? 'Operative' : 'Inoperative' }, out ? 'Back in service.' : 'Taken out of service.')}>{out ? 'Put back in service' : 'Take out of service'}</Button>}
