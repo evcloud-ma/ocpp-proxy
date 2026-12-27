@@ -178,3 +178,13 @@ dialog .toast{position:static;margin-top:1rem}
 .api-help code{font-family:var(--mono);font-size:.875em}
 .api-help ul{list-style:disc;margin:0;padding-inline-start:1.25rem;display:grid;gap:.375rem}
 .split > *{min-width:0}
+
+/* The user's own texts for the report, with a preview on white paper. */
+.rich-edit{display:grid;gap:.5rem;min-width:0}
+.rich-edit + .rich-edit{margin-top:1rem}
+.rich-edit textarea{font-family:inherit;font-size:.9375rem;resize:vertical}
+.paper{margin-top:.25rem;padding:1rem;background:#fff;color:#0d1f1a;border:1px solid var(--line-strong);font-size:.9375rem;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.paper p,.paper ul,.paper h3{margin:0}
+.paper h3{font-size:1.125rem;color:inherit}
+.paper ul{list-style:disc;padding-inline-start:1.25rem}
+.paper a{color:inherit}

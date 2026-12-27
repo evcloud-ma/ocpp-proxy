@@ -140,6 +140,9 @@ create table api_keys (
   token_hash text not null unique, hint text not null, created_at timestamptz not null default now(), last_used_at timestamptz
 );
 create index on api_keys (user_id);
+`, `
+-- The user's own texts in the PDF report.
+alter table users add column report_header text not null default '', add column report_notes text not null default '';
 `];
 
 export async function migrate() {

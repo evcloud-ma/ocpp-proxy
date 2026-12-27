@@ -11,7 +11,7 @@ export async function runJobs() {
     update chargers c set offline_alerted = true
     where not offline_alerted and last_seen_at < now() - make_interval(secs => ${offlineAlertSeconds})
       and exists (select 1 from sessions s where s.charger_id = c.id and s.active)
-    returning id, user_id, name, last_seen_at, (select string_agg(coalesce(tag_name, id_tag), ', ') from sessions s where s.charger_id = c.id and s.active) tags`;
+    returning id, user_id, name, last_seen_at, (select string_agg(coalesce(tag_name, 'Unknown tag'), ', ') from sessions s where s.charger_id = c.id and s.active) tags`;
   for (const c of silent) {
     const minutes = Math.round((Date.now() - c.last_seen_at.getTime()) / 60_000);
     notify(c.user_id, 'offline_in_session', { subject: `${c.name} went silent during a session`, lines: [`${c.name} has not answered for ${minutes} minutes while a session was running.`, `Tag: ${c.tags}`, 'The charger may still be charging. Its records will be completed when it reconnects.'] });

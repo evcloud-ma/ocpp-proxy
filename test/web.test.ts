@@ -173,7 +173,7 @@ test('readings from before the numbering get their numbers in order of time', as
   try {
     const u = await old.user(), { id } = await u.charger(); await u.tag('T'); const c = new Charger(old, `${u.name}/CP1`); await c.boot(); await c.start('T', 0); await c.start('T', 0, { connectorId: 2 });
     await old.halt();
-    await old.sql.unsafe(`alter table samples drop column n, drop column offered_a, drop column currents, drop column powers, drop column volts; alter table connectors add column limits jsonb; drop table api_keys; alter table sessions drop column sample_count; delete from samples; delete from migrations where version >= 4`);
+    await old.sql.unsafe(`alter table samples drop column n, drop column offered_a, drop column currents, drop column powers, drop column volts; alter table connectors add column limits jsonb; drop table api_keys; alter table users drop column report_header, drop column report_notes; alter table sessions drop column sample_count; delete from samples; delete from migrations where version >= 4`);
     await old.sql`insert into samples (session_id, ts, wh) select s.id, now() - n * interval '1 minute', 100 - n from sessions s, generate_series(1, 50) n where s.connector_id = 1`;
     await old.boot();
     const list = await u.sessions(`?charger=${id}`), one = list.find((x) => x.connector_id === 1), two = list.find((x) => x.connector_id === 2);
@@ -221,4 +221,12 @@ test('private provider addresses are refused in production settings', async () =
     assert.equal(await c.auth('AA'), 'Accepted'); assert.equal(p.connections, 0);
     assert.match((await u.overview()).chargers[0].link.providerError, /not public/);
   } finally { await strict.stop(); }
+});
+
+test('the texts of the report are kept as typed, per user', async () => {
+  const u = await app.user(), other = await app.user(), header = 'Anna\n\n  Street 1 <b>\n', notes = '# Note\n- **x**';
+  assert.deepEqual((await u.ok('GET', '/api/me')).report, { header: '', notes: '' });
+  await u.ok('PATCH', '/api/me', { report: { header, notes } }); await u.ok('PATCH', '/api/me', { report: { notes: '' } });
+  assert.deepEqual((await u.ok('GET', '/api/me')).report, { header, notes: '' }); assert.deepEqual((await other.ok('GET', '/api/me')).report, { header: '', notes: '' });
+  for (const report of [{ header: 'x'.repeat(2001) }, { notes: 'x'.repeat(10_001) }, { header: 5 }]) assert.equal((await u.req('PATCH', '/api/me', { report })).status, 400);
 });

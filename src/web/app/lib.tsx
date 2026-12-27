@@ -165,7 +165,8 @@ const TONE: Record<string, string> = { Available: 'ok', Preparing: 'warn', Charg
 const NAME: Record<string, string> = { SuspendedEV: 'Paused by the car', SuspendedEVSE: 'Paused by the charger' };
 export const Connector = ({ k }: { k: Any }) => <span class={`status ${TONE[k.status] ?? 'off'}`} title={k.info || undefined}>{k.connector_id ? `${k.connector_id}: ` : 'Station: '}{NAME[k.status] ?? k.status}{k.status === 'Faulted' && k.error_code && k.error_code !== 'NoError' ? ` (${k.error_code})` : ''}</span>;
 export const route = (r: string) => (r === 'local' ? 'Local' : 'Provider');
-export const tagName = (s: Any) => s.tag_name || s.id_tag || 'No tag';
+/** The UID itself is only shown where a tag is edited. */
+export const tagName = (s: Any) => s.tag_name || (s.id_tag ? 'Unknown tag' : 'No tag');
 
 const SHAPES: Record<string, ComponentChildren> = {
   card: <><rect x="4" y="9" width="40" height="26" rx="3" /><path d="M4 16h40M9 29h10" /></>,

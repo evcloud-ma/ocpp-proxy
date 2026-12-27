@@ -9,7 +9,7 @@ import { NOTIFICATIONS } from './notify.ts';
 import { SLUG } from './ocpp/gateway.ts';
 import { bad, Failure, id, missing, str } from './http.ts';
 
-export interface User { id: number; username: string; email: string; slug: string; password: string; totp_secret: string | null; totp_enabled: boolean; totp_last_step: number; recovery: string[]; timezone: string; notify: Record<string, boolean> }
+export interface User { id: number; username: string; email: string; slug: string; password: string; totp_secret: string | null; totp_enabled: boolean; totp_last_step: number; recovery: string[]; timezone: string; notify: Record<string, boolean>; report_header: string; report_notes: string }
 declare module 'fastify' { interface FastifyRequest { user: User; sessionHash: string } }
 
 const secure = config.publicUrl.startsWith('https://');
@@ -60,7 +60,7 @@ async function openSession(userId: number) {
   await sql`insert into auth_sessions (token_hash, user_id, expires_at) values (${sha256(t)}, ${userId}, now() + make_interval(days => ${DAYS}))`;
   return setCookie(t, DAYS * 86400);
 }
-export const publicUser = (u: User) => ({ username: u.username, email: u.email, slug: u.slug, timezone: u.timezone, totp: u.totp_enabled, recoveryLeft: u.recovery.length, notify: { ...NOTIFICATIONS, ...u.notify }, wsUrl: config.publicUrl.replace(/^http/, 'ws') + `/ws/${u.slug}/` });
+export const publicUser = (u: User) => ({ username: u.username, email: u.email, slug: u.slug, timezone: u.timezone, totp: u.totp_enabled, recoveryLeft: u.recovery.length, notify: { ...NOTIFICATIONS, ...u.notify }, report: { header: u.report_header, notes: u.report_notes }, wsUrl: config.publicUrl.replace(/^http/, 'ws') + `/ws/${u.slug}/` });
 
 /** Accepts a TOTP code or an unused recovery code, and burns it. */
 async function secondFactor(u: User, code: string) {
@@ -156,6 +156,8 @@ export function accountRoutes(app: FastifyInstance) {
     const b = req.body ?? {}, set: any = {};
     if (b.timezone !== undefined) set.timezone = checkTimezone(b.timezone);
     if (b.notify !== undefined) set.notify = sql.json(Object.fromEntries(Object.keys(NOTIFICATIONS).filter((k) => typeof b.notify?.[k] === 'boolean').map((k) => [k, b.notify[k]])));
+    if (b.report?.header !== undefined) set.report_header = str(b.report.header, 'The text at the top of the report', 0, 2000, false);
+    if (b.report?.notes !== undefined) set.report_notes = str(b.report.notes, 'The text above the sessions', 0, 10_000, false);
     if (b.email !== undefined && checkEmail(b.email) !== req.user.email) { await confirm(req, b.password); set.email = checkEmail(b.email); }
     if (Object.keys(set).length) {
       try { await sql`update users set ${sql(set)} where id = ${req.user.id}`; } catch (e: any) { if (e.code === '23505') bad('This email is already registered.'); throw e; }

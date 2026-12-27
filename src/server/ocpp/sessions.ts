@@ -117,7 +117,7 @@ export async function closeSession(s: Session, o: { meterStop: number | null; at
   return row!;
 }
 
-const who = (s: Session) => s.tag_name ?? s.id_tag;
+const who = (s: Session) => s.tag_name ?? (s.id_tag ? 'Unknown tag' : 'No tag');
 export const sessionMail = (s: Session) => ({
   subject: `Session ended on ${s.charger_name}: ${((s.energy_wh ?? 0) / 1000).toFixed(2)} kWh`,
   lines: [

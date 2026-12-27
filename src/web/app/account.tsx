@@ -1,4 +1,5 @@
-import { useState } from 'preact/hooks';
+import { useId, useRef, useState } from 'preact/hooks';
+import { rich } from './markup';
 import { ago, type Any, api, Button, Field, Form, Loading, toast, useData, when } from './lib';
 
 const NOTES: [string, string, string][] = [['offline_in_session', 'A charger goes silent during a session', 'After 5 minutes without any sign of life.'], ['fault', 'A connector reports a fault', ''], ['charger_offline', 'A charger goes offline', 'After 5 minutes, even without a session.'], ['provider_down', 'A provider cannot be reached', ''], ['session_start', 'A session starts', ''], ['session_stop', 'A session ends', 'With energy and price.']];
@@ -44,6 +45,40 @@ function Keys() {
   );
 }
 
+/** A text with a little Markdown, and below it how it will look on paper. */
+function RichText({ label, hint, value, onInput, rows, max }: { label: string; hint: string; value: string; onInput: (v: string) => void; rows: number; max: number }) {
+  const ref = useRef<HTMLTextAreaElement>(null), id = useId();
+  const put = (from: number, to: number, text: string, select: [number, number]) => {
+    const el = ref.current!; el.focus(); el.setSelectionRange(from, to);
+    // This old command is the only way that keeps "undo" working.
+    if (!document.execCommand('insertText', false, text)) { el.setRangeText(text, from, to); onInput(el.value); }
+    el.setSelectionRange(...select);
+  };
+  const around = (a: string, b: string, sample: string) => { const el = ref.current!, from = el.selectionStart, to = el.selectionEnd, t = el.value.slice(from, to) || sample; put(from, to, a + t + b, [from + a.length, from + a.length + t.length]); };
+  const lines = (mark: string) => {
+    const el = ref.current!, from = el.value.lastIndexOf('\n', el.selectionStart - 1) + 1, next = el.value.indexOf('\n', el.selectionEnd), to = next < 0 ? el.value.length : next;
+    const old = el.value.slice(from, to).split('\n'), on = old.every((l) => l.startsWith(mark)), t = old.map((l) => (on ? l.slice(mark.length) : mark + l)).join('\n');
+    put(from, to, t, [from + t.length, from + t.length]);
+  };
+  const tools: [string, () => void][] = [['Bold', () => around('**', '**', 'text')], ['Italic', () => around('*', '*', 'text')], ['Heading', () => lines('# ')], ['List', () => lines('- ')], ['Link', () => around('[', '](https://)', 'text')]];
+  return (
+    <div class="rich-edit">
+      <label class="small" style="font-weight:500" for={id}>{label}</label>
+      <div class="row" role="group" aria-label={`Format: ${label}`}>{tools.map(([name, run]) => <button type="button" class="btn btn-secondary btn-sm" onClick={run}>{name}</button>)}</div>
+      <textarea id={id} aria-describedby={`${id}-hint`} ref={ref} class="input" rows={rows} maxLength={max} value={value} onInput={(e) => onInput(e.currentTarget.value)} />
+      <span class="hint" id={`${id}-hint`}>{hint}</span>
+      {value.trim() && <div><span class="hint">Preview</span><div class="paper" dangerouslySetInnerHTML={{ __html: rich(value) }} /></div>}
+    </div>
+  );
+}
+function Report({ me, changed }: { me: Any; changed: () => Promise<void> }) {
+  const [header, setHeader] = useState<string>(me.report.header), [notes, setNotes] = useState<string>(me.report.notes);
+  return <Form submit="Save report texts" onSubmit={async () => { await api('PATCH', '/me', { report: { header, notes } }); await changed(); toast('Report texts saved.'); }}>
+    <RichText label="Top right of the report" hint="For example your name and address. Your username is shown while this is empty." value={header} onInput={setHeader} rows={5} max={2000} />
+    <RichText label="Above the list of sessions" hint="Shown after the table by tag and charger. Leave it empty to show nothing." value={notes} onInput={setNotes} rows={7} max={10000} />
+  </Form>;
+}
+
 export function Account({ me, changed }: { me: Any; changed: () => Promise<void> }) {
   const [email, setEmail] = useState(me.email);
   const zones: string[] = (Intl as any).supportedValuesOf?.('timeZone') ?? [me.timezone];
@@ -55,6 +90,7 @@ export function Account({ me, changed }: { me: Any; changed: () => Promise<void>
         {email !== me.email && <Field label="Current password" hint="Needed to change your email."><input class="input" name="password" type="password" autocomplete="current-password" required /></Field>}
         <Field label="Time zone" hint="Used for reports and time-of-day prices."><select class="input" name="timezone">{[...new Set([me.timezone, ...zones])].map((z) => <option selected={z === me.timezone}>{z}</option>)}</select></Field>
         <Field label="Charger address"><span class="cmd">{me.wsUrl}<em>charger-id</em></span></Field></Form></section>
+      <section class="split block" id="report-texts"><header><h2>PDF report</h2></header><Report me={me} changed={changed} /></section>
       <section class="split block"><header><h2>Email me when</h2></header><Form submit="Save email choices" onSubmit={async (f) => { await api('PATCH', '/me', { notify: Object.fromEntries(NOTES.map(([k]) => [k, k in f])) }); await changed(); toast('Email choices saved.'); }}>{NOTES.map(([k, label, hint]) => <label class="check"><input type="checkbox" name={k} defaultChecked={me.notify[k]} /><span>{label}{hint && <span class="sub">{hint}</span>}</span></label>)}</Form></section>
       <section class="split block"><header><h2>Two-factor authentication</h2></header><div><TwoFactor me={me} changed={changed} /></div></section>
       <section class="split block"><header><h2>Password</h2></header><Form submit="Change password" onSubmit={async (f, el) => { await api('POST', '/me/password', f); el.reset(); toast('Password changed. Other devices were signed out.'); }}><Field label="Current password"><input class="input" name="current" type="password" autocomplete="current-password" required /></Field><Field label="New password" hint="At least 10 characters."><input class="input" name="password" type="password" autocomplete="new-password" minLength={10} required /></Field></Form></section>
