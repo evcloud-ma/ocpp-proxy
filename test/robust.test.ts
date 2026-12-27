@@ -23,3 +23,10 @@ test('an invalid frame after a refused subprotocol harms nobody', async () => {
   const { u } = await setup(), { head, socket } = await upgrade(`/ws/${u.name}/CP1`, 'Sec-WebSocket-Protocol: ocpp2.0.1\r\n');
   assert.match(head, /101/); socket.on('error', () => {}); socket.write(Buffer.from([0x81, 0x01, 0x41])); await healthy(); socket.destroy();
 });
+
+test('an error answer whose code is not text is just an error', async () => {
+  const { u, id, c } = await setup(); c.on.GetConfiguration = (_p, i) => `[4,"${i}",{"toString":null},{"toString":null},{}]`;
+  assert.equal((await u.req('POST', `/api/chargers/${id}/command`, { action: 'GetConfiguration' })).status, 502); await healthy();
+  const p = await new Provider().listen(), b = await setup({ provider_enabled: true, provider_url: p.url }); p.on.Heartbeat = (_p, i) => `[4,"${i}",{"toString":null},"",{}]`;
+  assert.equal((await b.c.call('Heartbeat')).type, 4); await healthy();
+});

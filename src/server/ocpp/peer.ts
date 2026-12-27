@@ -30,7 +30,11 @@ export class Peer {
 
   constructor(ws: WebSocket, hooks: PeerHooks) {
     this.ws = ws; this.hooks = hooks;
-    ws.on('message', (data) => this.receive(data.toString()));
+    ws.on('message', (data) => {
+      const text = data.toString();
+      // Whatever the other side sends, it must never take the server down.
+      try { this.receive(text); } catch (e) { console.error('Unreadable frame:', (e as Error).message); this.hooks.log('in', 'invalid', null, null, text); }
+    });
     ws.on('close', () => this.abort());
   }
 
@@ -103,7 +107,7 @@ export class Peer {
       this.hooks.log('in', m[0] === 3 ? 'result' : 'error', known ? this.current!.p.action : null, key, text);
       if (!known) return; // late or unknown answer: logged, otherwise ignored
       if (m[0] === 3) this.settle((p) => p.resolve({ payload: isObject(m[2]) ? m[2] : {}, raw: text }));
-      else this.settle((p) => p.reject(new CallError(String(m[2] ?? 'GenericError'), String(m[3] ?? ''), m[4], text)));
+      else this.settle((p) => p.reject(new CallError(typeof m[2] === 'string' ? m[2] : 'GenericError', typeof m[3] === 'string' ? m[3] : '', m[4], text)));
       return;
     }
     this.hooks.log('in', 'invalid', null, key, text);
