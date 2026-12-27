@@ -12,6 +12,7 @@ services:
       db: { condition: service_healthy }
     networks: [internal, proxy]
     mem_limit: 320m
+    oom_score_adj: -500   # a build may run on the same server: never stop the app for it
     init: true
     read_only: true
     tmpfs: [/tmp]
@@ -32,6 +33,7 @@ services:
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U ocpp"], interval: 10s, timeout: 5s, retries: 10 }
     networks: [internal]
     mem_limit: 256m
+    oom_score_adj: -500
     logging: *logs
 
   # A compressed database dump every night, kept for 14 days in ./backups

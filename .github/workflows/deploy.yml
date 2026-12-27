@@ -1,0 +1,23 @@
+# Tests, builds and deploys on the project's own server. Nothing runs on GitHub's machines.
+name: Deploy
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+concurrency: { group: deploy, cancel-in-progress: false }
+permissions: { contents: read }
+jobs:
+  deploy:
+    runs-on: [self-hosted, citrineos]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Type check and build
+        run: deploy/ci.sh build
+      - name: Test
+        run: deploy/ci.sh test
+      - name: Deploy
+        run: deploy/ci.sh deploy
+      - name: Clean up
+        if: always()
+        run: deploy/ci.sh clean

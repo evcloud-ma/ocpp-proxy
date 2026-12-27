@@ -1,8 +1,10 @@
-FROM node:24-alpine AS build
+FROM node:24-alpine AS source
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-fund --no-audit
 COPY . .
+
+FROM source AS build
 RUN npm run typecheck && npm run build && npm prune --omit=dev
 
 FROM node:24-alpine

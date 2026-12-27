@@ -1,0 +1,30 @@
+# GitHub Actions runner for evcloud-ma/ocpp-proxy. Register it once with register.sh.
+# Its jobs use the server's Docker, which amounts to full control of the server: only run workflows you trust.
+name: runner
+services:
+  runner:
+    image: ghcr.io/actions/actions-runner:latest
+    container_name: github-runner
+    restart: unless-stopped
+    init: true
+    entrypoint: ["bash", "-c", "cp -a /state/. /home/runner/ && exec ./run.sh"]
+    volumes:
+      - state:/state
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /usr/libexec/docker/cli-plugins/docker-compose:/usr/local/lib/docker/cli-plugins/docker-compose:ro
+      # The same path as on the server, so that Docker Compose resolves the app's folders correctly.
+      - /home/ubuntu/ocpp:/home/ubuntu/ocpp
+    tmpfs: ["/home/ubuntu:mode=755"]   # the image has a closed folder of this name
+    group_add: ["${DOCKER_GID:-989}"]   # the group of the Docker socket on the server
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # The server has 1 GB of memory: when it runs out, the runner goes first, never the app.
+    mem_limit: 450m
+    memswap_limit: 450m
+    oom_score_adj: 900
+    cpus: 1
+    pids_limit: 512
+    stop_grace_period: 30s
+    logging: { driver: json-file, options: { max-size: 5m, max-file: "2" } }
+volumes:
+  state:

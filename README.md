@@ -47,6 +47,10 @@ On the server, one code per account, valid for 7 days:
 
 ## Deploy
 
+Every push to `master` is type checked, tested, built and deployed by `.github/workflows/deploy.yml` on the server's own
+runner (`deploy/runner`). When the new version does not start, the previous one is put back. A deploy disconnects the
+chargers for a few seconds. By hand, without GitHub:
+
     ./deploy/deploy.sh            # build here, copy the image to the server, restart
 
 The first run creates `/home/ubuntu/ocpp/.env` with random secrets. Add the SMTP settings there, then run
