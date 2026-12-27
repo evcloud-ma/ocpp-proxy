@@ -114,6 +114,26 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
   useEffect(() => { ref.current?.showModal(); }, []);
   return <dialog ref={ref} onClose={onClose} aria-label={title}><div class="head" style="margin-bottom:0"><h2>{title}</h2><button type="button" class="btn-plain" style="margin-bottom:1.25rem" onClick={onClose}>Close</button></div>{children}</dialog>;
 }
+/** Ends a session: asks whether the charger should stop, or only the record here should be closed. */
+export function EndSession({ id, online = true }: { id: number; online?: boolean }) {
+  const [open, setOpen] = useState(false), [error, setError] = useState(''), [busy, setBusy] = useState(false);
+  // Errors are shown in the dialog, because a toast would be hidden behind it.
+  const end = async (how: 'stop' | 'close', done: string) => {
+    setBusy(true); setError('');
+    try { await api('POST', `/sessions/${id}/${how}`); setOpen(false); toast(done); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  return <><button type="button" class="btn btn-secondary btn-sm" onClick={() => { setError(''); setOpen(true); }}>End session</button>
+    {open && <Dialog title="End session" onClose={() => setOpen(false)}>
+      <div class="ways">
+        <section><h3>Stop charging</h3><p>Tells the charger to stop. The session ends here once the charger confirms it, with its final meter value. This is the normal way.</p>
+          {!online && <p class="hint">Not possible now: the charger is offline.</p>}
+          <button type="button" class="btn btn-primary btn-sm" disabled={busy || !online} onClick={() => end('stop', 'The charger is stopping the session.')}>Stop charging</button></section>
+        <section><h3>Close by hand</h3><p>Only closes the session in this app, with the last known reading. The charger is not told, so <strong>the car may keep charging</strong>. Use this only if the charger will never report the end. The session is marked for review.</p>
+          <button type="button" class="btn btn-secondary btn-sm" disabled={busy} onClick={() => end('close', 'Session closed in the app.')}>Close by hand</button></section>
+      </div>
+      {error && <p class="error" role="alert">{error}</p>}
+    </Dialog>}</>;
+}
 export const Loading = ({ error }: { error?: string | null }) => (error ? <p class="error" role="alert">{error}</p> : <p class="muted">Loading…</p>);
 export const Empty = ({ title, children }: { title: string; children: ComponentChildren }) => <div class="empty"><strong>{title}</strong>{children}</div>;
 

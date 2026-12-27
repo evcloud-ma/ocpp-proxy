@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { type Any, api, Button, Connector, eur, kwh, Link, span, tagName, TagPicture, toast } from './lib';
+import { type Any, api, Button, Connector, EndSession, eur, kwh, Link, span, tagName, TagPicture, toast } from './lib';
 import { Readings } from './readings';
 
 const value = (c: Any, key: string): string | undefined => c.config?.keys.find((k: Any) => k.key === key)?.value ?? undefined;
@@ -123,8 +123,7 @@ function Row({ c, k, s, onStart, open: first }: { c: Any; k: Any; s?: Any; onSta
           <Connector k={k} />
           {s && <span class="num">{kwh((s.last_wh ?? s.meter_start) - s.meter_start)} kWh, {span(s.started_at)}{s.cost ? `, ${eur(s.cost.incl_vat)}` : ''}</span>}
         </button>
-        {s ? c.link.online ? <Button onClick={async () => { await api('POST', `/sessions/${s.id}/stop`); toast('The charger is stopping the session.'); }}>Stop</Button>
-          : <Button kind="plain" onClick={async () => { if (confirm('Close this session with the last known reading? Use this only if the charger will not come back.')) await api('POST', `/sessions/${s.id}/close`); }}>Close by hand</Button>
+        {s ? <EndSession id={s.id} online={c.link.online} />
           : c.link.online && !['Faulted', 'Unavailable'].includes(k.status) && <button type="button" class="btn btn-primary btn-sm" onClick={() => onStart(k.connector_id)}>Start</button>}
       </div>
       {open && <div class="conn-body" id={body}>{s ? <Details s={s} /> : <p class="muted small">No session is running.</p>}<Controls c={c} k={k} s={s} /></div>}

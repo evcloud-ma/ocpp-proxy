@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'preact/hooks';
-import { type Any, api, Button, dayStart, Empty, eur, Field, go, kwh, Link, Loading, REVIEW, route, span, tagName, toast, today, useData, useLive, when } from './lib';
+import { type Any, api, Button, dayStart, Empty, EndSession, eur, Field, go, kwh, Link, Loading, REVIEW, route, span, tagName, today, useData, useLive, when } from './lib';
 import { downloadCsv, printReport, reportHtml } from './report';
 import { Readings } from './readings';
 
@@ -50,12 +50,12 @@ export function Sessions({ search, me }: { search: string; me: Any }) {
 
 const LINE: Record<string, string> = { FLAT: 'Session fee', ENERGY: 'Energy', TIME: 'Charging time', PARKING_TIME: 'Idle time' };
 export function Session({ id }: { id: number }) {
-  const { data, error, reload } = useData(`/sessions/${id}`, ['session']), list = useMemo(() => (data ? [data as Any] : undefined), [data]), [s] = useLive(list);
+  const { data, error } = useData(`/sessions/${id}`, ['session', 'charger']), list = useMemo(() => (data ? [data as Any] : undefined), [data]), [s] = useLive(list);
   if (!s) return <Loading error={error} />;
   const wh = s.energy_wh ?? (s.last_wh ?? s.meter_start) - s.meter_start;
   return (
     <>
-      <div class="head"><div><h1>{kwh(wh)} kWh on {s.charger_name}</h1><p>{when(s.started_at)}{s.active ? ', still running' : ` to ${when(s.stopped_at)}`}</p></div>{s.active && <div class="row"><Button kind="primary" onClick={async () => { await api('POST', `/sessions/${id}/stop`); toast('The charger is stopping the session.'); }}>Stop charging</Button><Button kind="plain" onClick={async () => { if (confirm('Close this session with the last known reading? Use this only if the charger will not report the end.')) { await api('POST', `/sessions/${id}/close`); await reload(); } }}>Close by hand</Button></div>}</div>
+      <div class="head"><div><h1>{kwh(wh)} kWh on {s.charger_name}</h1><p>{when(s.started_at)}{s.active ? ', still running' : ` to ${when(s.stopped_at)}`}</p></div>{s.active && <EndSession id={id} online={s.charger_online} />}</div>
       {s.review.length > 0 && <div class="notice bad" style="margin-bottom:2rem"><strong>Check this session</strong>{s.review.map((r: string) => <p>{REVIEW[r] ?? r}</p>)}</div>}
       <dl class="facts"><div><dt>Tag</dt><dd>{tagName(s)}<span class="sub mono">{s.id_tag}</span></dd></div><div><dt>Handled by</dt><dd>{s.route === 'local' ? 'This app' : 'Provider'}<span class="sub">{{ app: 'Started from the dashboard', provider: 'Started remotely by the provider', tap: 'Started at the charger', import: 'Added by hand' }[s.source as string]}</span></dd></div>
         <div><dt>Duration</dt><dd>{span(s.started_at, s.stopped_at)}</dd></div><div><dt>Connector</dt><dd>{s.connector_id}</dd></div><div><dt>Meter</dt><dd class="num">{s.meter_start} to {s.meter_stop ?? s.last_wh ?? '–'} Wh</dd></div><div><dt>Answer to the tag</dt><dd>{s.auth_status}</dd></div>

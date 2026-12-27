@@ -60,6 +60,11 @@ dialog{border:1px solid var(--line-strong);background:var(--panel);color:var(--i
 dialog::backdrop{background:rgb(7 26 21 / .55)}
 dialog h2{margin-bottom:1.25rem}
 dialog .form{max-width:none}
+.ways{display:grid;gap:1.25rem}
+.ways section{display:grid;gap:.5rem;justify-items:start}
+.ways section + section{border-top:1px solid var(--line);padding-top:1.25rem}
+.ways h3,.ways p{margin:0}
+dialog .ways + .error{margin-top:1rem}
 .input{height:2.75rem;min-width:0}
 .field{align-content:start;min-width:0}
 select.input{padding-inline-end:.5rem}

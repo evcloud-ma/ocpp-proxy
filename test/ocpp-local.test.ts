@@ -284,3 +284,10 @@ test('heartbeats are logged apart from other messages', async () => {
   const boot = plain.filter((l: any) => l.action === 'BootNotification');
   assert.deepEqual([...new Set(boot.map((l: any) => `${l.dir} ${l.kind}`))].sort(), ['in call', 'out result']);
 });
+
+test('a running session tells whether its charger can be reached', async () => {
+  const { u, c } = await setup(); await c.start('AABB'); const [s] = await u.sessions();
+  const online = async () => (await u.ok('GET', `/api/sessions/${s.id}`)).charger_online;
+  assert.equal(await online(), true);
+  c.close(); await until(async () => (await online()) === false, 'offline');
+});

@@ -231,7 +231,7 @@ export function apiRoutes(app: FastifyInstance) {
   app.get<Req>('/api/sessions/:id', async (req) => {
     const s = await session(req.user.id, req.params.id);
     if (s.active) s.cost = await priceSession(s, new Date(), s.last_wh ?? s.meter_start);
-    return s;
+    return { ...s, charger_online: Boolean(s.charger_id && linkOf(s.charger_id)?.online) };
   });
   /** The readings after number `after`, as compact rows. The browser keeps what it has and asks only for what it misses. */
   app.get<Req>('/api/sessions/:id/readings', async (req) => {
