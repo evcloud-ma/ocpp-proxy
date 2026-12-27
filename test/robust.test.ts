@@ -30,3 +30,9 @@ test('an error answer whose code is not text is just an error', async () => {
   const p = await new Provider().listen(), b = await setup({ provider_enabled: true, provider_url: p.url }); p.on.Heartbeat = (_p, i) => `[4,"${i}",{"toString":null},"",{}]`;
   assert.equal((await b.c.call('Heartbeat')).type, 4); await healthy();
 });
+
+test('an oversized timestamp costs no time', async () => {
+  const from = Date.now(); assert.equal(parseTime('T'.repeat(900_000)), null); assert.ok(Date.now() - from < 50);
+  assert.equal(parseTime('2026-01-02T03:04:05.123456789+01:00')?.toISOString(), '2026-01-02T02:04:05.123Z'); assert.equal(parseTime('2026-01-02T03:04:05')?.toISOString(), '2026-01-02T03:04:05.000Z');
+  const { c } = await setup(); assert.equal((await c.start('AABB', 0, { timestamp: 'T'.repeat(500_000) })).payload.idTagInfo.status, 'Accepted'); assert.ok(Date.now() - from < 3000);
+});

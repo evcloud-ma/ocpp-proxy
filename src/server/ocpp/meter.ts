@@ -44,8 +44,8 @@ export function readMeterValues(meterValue: unknown): Reading[] {
 
 /** Returns null for a missing or implausible timestamp: chargers often start with a wrong clock. */
 export function parseTime(value: unknown, now = Date.now()): Date | null {
-  if (typeof value !== 'string') return null;
-  const t = Date.parse(/T.*(Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : value + 'Z');
+  if (typeof value !== 'string' || value.length > 40) return null; // a longer text is no date, and slow to test
+  const t = Date.parse(/^[^T]*T.*(Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : value + 'Z');
   if (Number.isNaN(t) || t < Date.UTC(2020, 0) || t > now + 600_000) return null;
   return new Date(t);
 }
