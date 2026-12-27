@@ -177,3 +177,13 @@ test('what the charger does not say about current and phases is asked, never ass
   const fixed = await setup((c) => { c.on.GetConfiguration = listing({ ConnectorSwitch3to1PhaseSupported: ['false', true] }); }); await fixed.known();
   assert.deepEqual((await fixed.limits({ limit_a: 10 })).body, { ok: true, limit_a: 10 }); assert.deepEqual(period(fixed.profiles()[0]), { startPeriod: 0, limit: 10 });
 });
+
+test('a change that the charger took only in part, or not at all, is told', async () => {
+  const { c, known, limits, profiles } = await setup(); await known(); await c.start('AABB'); const both = { limit_a: 10, phases: 1 };
+  const only = (purpose: string) => { c.on.SetChargingProfile = (p) => ({ status: p.csChargingProfiles.chargingProfilePurpose === purpose ? 'Accepted' : 'Rejected' }); };
+  only('TxDefaultProfile'); assert.match((await limits(both)).body.warning, /not for the running one/); only('TxProfile'); assert.match((await limits(both)).body.warning, /running session only/);
+  c.on.SetChargingProfile = () => ({ status: 'Accepted' }); assert.equal((await limits(both)).body.warning, undefined);
+  c.on.ClearChargingProfile = () => ({ status: 'Unknown' }); assert.equal((await limits({ limit_a: null })).status, 200); // there was nothing to remove
+  c.on.ClearChargingProfile = NO(); assert.match((await limits({ limit_a: null })).body.error, /did not confirm/);
+  const n = profiles().length; for (const b of [{ paused: false, limit_a: 10 }, { paused: true, phases: 1 }, { paused: 'yes' }, { limit_a: null, phases: 1 }]) assert.equal((await limits(b)).status, 400); assert.equal(profiles().length, n);
+});

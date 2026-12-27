@@ -798,7 +798,7 @@ export class Link {
    * only look at the default when a session starts. A pause is another TxProfile, one level above, so that lifting it
    * brings the session's own limit back. Both end with the session.
    */
-  setLimits(connector: number, change: { limit_a?: number | null; phases?: 1 | 3; paused?: true }): Promise<{ refused: string | null; limit_a?: number; phases?: number }> {
+  setLimits(connector: number, change: { limit_a?: number | null; phases?: 1 | 3; paused?: true }): Promise<{ refused: string | null; warning?: string; limit_a?: number; phases?: number }> {
     return this.oneByOne(async () => {
       const [k] = await sql`select status from connectors where charger_id = ${this.row.id} and connector_id = ${connector}`;
       if (!k) return { refused: 'The charger has not reported this connector yet.' };
@@ -807,7 +807,9 @@ export class Link {
         if (!s) return { refused: 'No session is running on this connector.' };
         results.push(await this.setProfile(connector, 'pause', 0, s));
       } else if (change.limit_a === null) {
-        await this.clearProfile(connector, 'session'); await this.clearProfile(connector, 'lasting');
+        const gone = [await this.clearProfile(connector, 'session'), await this.clearProfile(connector, 'lasting')];
+        this.reportSoon(connector, s);
+        return { refused: gone.includes(null) ? 'The charger did not confirm that its limits are gone. It may not support removing them.' : null };
       } else {
         // One profile carries both values, so the one that is not being changed is taken from what the charger reports.
         // When it does not say, only a person knows: a guess could give a cable more than it can take.
@@ -819,7 +821,9 @@ export class Link {
         // limit would take the place of the pause.
         if (s && (k.status !== 'SuspendedEVSE' || this.topLevel)) results.push(await this.setProfile(connector, 'session', amps, s, phases));
         this.reportSoon(connector, s);
-        return { refused: this.refusal(results), limit_a: amps, ...(phases ? { phases } : {}) };
+        const [lasting, session] = results.map((r) => r === 'Accepted'), refused = this.refusal(results);
+        const warning = refused || session === undefined || lasting === session ? undefined : session ? 'The charger took this limit for the running session only, not for the ones after it.' : 'The charger took this limit for later sessions, but not for the running one.';
+        return { refused, ...(warning ? { warning } : {}), limit_a: amps, ...(phases ? { phases } : {}) };
       }
       this.reportSoon(connector, s);
       return { refused: this.refusal(results) };
@@ -901,9 +905,9 @@ export class Link {
     }
     return status;
   }
-  /** Removes one of this app's own profiles. False when the charger did not have it. */
-  private async clearProfile(connector: number, which: Profile): Promise<boolean> {
-    try { return (await this.command('ClearChargingProfile', { id: PROFILES[which] + connector * 10 })).status === 'Accepted'; } catch (e) { if (!(e instanceof CallError)) throw e; return false; }
+  /** Removes one of this app's own profiles. False when the charger did not have it, null when it did not do it. */
+  private async clearProfile(connector: number, which: Profile): Promise<boolean | null> {
+    try { return (await this.command('ClearChargingProfile', { id: PROFILES[which] + connector * 10 })).status === 'Accepted'; } catch (e) { if (!(e instanceof CallError)) throw e; return null; }
   }
   private refusal(results: string[]): string | null {
     if (!results.length || results.includes('Accepted')) return null;

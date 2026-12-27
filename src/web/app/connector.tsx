@@ -73,7 +73,7 @@ function Controls({ c, k, s }: { c: Any; k: Any; s?: Any }) {
     const next = { ...wanted, ...pick }, offered = s?.offered_a ?? 0, last = accepted.current, recent = last && last.stamp === stamp ? last.change : {};
     const change: typeof wanted = { ...(offered >= LOWEST ? { limit_a: Math.floor(offered + 0.05) } : {}), ...(used ? { phases: used === 1 ? 1 : 3 } : {}), ...recent, ...next };
     if (!s && (change.limit_a === undefined || (choosePhases && change.phases === undefined))) { setWanted(next); return toast(change.phases === undefined ? 'Now choose the phases.' : 'Now choose the charging current.'); }
-    try { const r = await api('POST', `/chargers/${c.id}/connectors/${n}/limits`, change); setWanted({}); accepted.current = { stamp, change: { limit_a: r.limit_a, ...(r.phases ? { phases: r.phases } : {}) } }; toast(`The charger accepted a limit of ${r.limit_a} A${r.phases ? ` on ${r.phases === 1 ? 'one phase' : 'three phases'}` : ''}.`); }
+    try { const r = await api('POST', `/chargers/${c.id}/connectors/${n}/limits`, change); setWanted({}); accepted.current = { stamp, change: { limit_a: r.limit_a, ...(r.phases ? { phases: r.phases } : {}) } }; toast(r.warning ?? `The charger accepted a limit of ${r.limit_a} A${r.phases ? ` on ${r.phases === 1 ? 'one phase' : 'three phases'}` : ''}.`); }
     catch (e) { setWanted(change.limit_a === undefined || change.phases === undefined ? next : {}); throw e; }
   };
   const set = async (change: Any, done: string) => { await api('POST', `/chargers/${c.id}/connectors/${n}/limits`, change); toast(done); };

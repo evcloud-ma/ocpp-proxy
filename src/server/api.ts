@@ -150,6 +150,9 @@ export function apiRoutes(app: FastifyInstance) {
     if (b.limit_a !== undefined) change.limit_a = b.limit_a === null ? null : Number.isInteger(b.limit_a) && b.limit_a >= 6 && b.limit_a <= 80 ? b.limit_a : bad('The limit must be between 6 and 80 A.');
     if (b.phases !== undefined) change.phases = b.phases === 1 || b.phases === 3 ? b.phases : bad('Choose one or three phases.');
     if (b.paused === true) change.paused = true;
+    if (b.paused !== undefined && typeof b.paused !== 'boolean') bad('Pause with true and resume with false.');
+    if (b.paused !== undefined && Object.keys(change).some((k) => k !== 'paused')) bad('Send a pause or a resume on its own, without a limit or phases.');
+    if (change.limit_a === null && change.phases) bad('Remove the limits, or choose phases, not both at once.');
     const l = live(c.id), n = id(req.params.n, 'Connector');
     if (b.paused === false) {
       const { refused, released } = await answered(l.resume(n));
