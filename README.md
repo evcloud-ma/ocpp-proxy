@@ -5,6 +5,7 @@ with their own prices and records. Everything else is forwarded unchanged.
 
 - Chargers connect to `wss://ocpp.aymane.xyz/ws/<address name>/<charger id>` (or `ws://` for old ones).
 - The public page is `/`, the dashboard is `/app`. It can be installed as an app, which always opens the dashboard.
+- [Screenshots](SCREENSHOTS.md)
 
 ## How a tag is handled
 
