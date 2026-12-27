@@ -126,3 +126,13 @@ test('a minimum or maximum carries the VAT of the tariff, and the lines add up',
   const max = cost(t(e(20), { max_price: { excl_vat: 5 } }), pts([0, 0], [1, 40])); assert.deepEqual([max.excl_vat, max.incl_vat], [5, 6]); adds(max);
   const mixed = cost(t(e(20, c('FLAT', 0.3, { vat: 0 })), { min_price: { excl_vat: 10 } }), pts([0, 0], [1, 1])); assert.deepEqual([mixed.excl_vat, mixed.incl_vat], [10, 11]); adds(mixed);
 });
+
+test('timeline: a fault is not charging time, and neither is a long time without energy', () => {
+  const at = (h: number) => new Date(T0 + h * H), on = (status: string, h: number) => ({ ts: at(h), wh: null, status }), wh = (v: number, h: number) => ({ ts: at(h), wh: v, status: null });
+  const time = (rows: any[], end: number, endWh: number) => { const r = computeCost(t([{ price_components: [c('TIME', 6), c('PARKING_TIME', 1)] }]), timeline({ started_at: at(0), meter_start: 0 }, rows, at(end), endWh), 'UTC'); return [r.charging_s / 3600, r.idle_s / 3600]; };
+  assert.deepEqual(time([on('Charging', 0), wh(7000, 1), on('Faulted', 1)], 3, 7000), [1, 2]);
+  assert.deepEqual(time([on('Charging', 0), wh(7000, 1), on('Unavailable', 1), on('Charging', 2), wh(14_000, 3)], 3, 14_000), [2, 1]);
+  assert.deepEqual(time([on('Preparing', 0), wh(7000, 1)], 1, 7000), [1, 0]); // never says that it charges
+  assert.deepEqual(time([on('Charging', 0), wh(7000, 1), wh(7000, 3)], 3, 7000), [1, 2]); // says so, but nothing flows
+  assert.deepEqual(time([on('Charging', 0), wh(7000, 1), wh(7000, 1.1), wh(8000, 2)], 2, 8000), [2, 0]); // a short dip
+});

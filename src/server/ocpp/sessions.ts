@@ -14,18 +14,21 @@ export interface Session {
   sample_count: number; energy_wh: number | null; reported_start: number | null; reported_stop: number | null; reviewed_at: Date | null; readings_rev: number; stop_reason: string | null; review: string[]; tariff: Tariff | null; cost: any; cost_total: number | null;
 }
 
-const IDLE = new Set(['SuspendedEV', 'SuspendedEVSE', 'Finishing']);
+/** States in which nothing is charged. Others only say so on a charger that also reports when it does charge. */
+const IDLE = new Set(['SuspendedEV', 'SuspendedEVSE', 'Finishing', 'Faulted', 'Unavailable']);
+/** Two readings without any energy in between, this far apart, mean idle whatever the charger calls it. */
+const QUIET_MS = 15 * 60_000;
 interface SampleRow { ts: Date; wh: number | null; status: string | null }
 
 /** Turns meter readings and status changes into the timeline that the tariff engine prices. */
 export function timeline(s: Pick<Session, 'started_at' | 'meter_start'>, samples: SampleRow[], end: Date, endWh: number): Point[] {
   const start = s.started_at.getTime(), stop = Math.max(start, end.getTime());
-  const hasStatus = samples.some((x) => x.status === 'Charging' || (x.status && IDLE.has(x.status)));
+  const tells = samples.some((x) => x.status === 'Charging'), hasStatus = tells || samples.some((x) => x.status && IDLE.has(x.status));
   const rows: { t: number; wh: number | null; idle: boolean }[] = [{ t: start, wh: 0, idle: false }];
   let idle = false, top = 0;
   const limit = Math.max(0, endWh - s.meter_start);
   for (const x of samples.map((x) => ({ ...x, t: Math.min(stop, Math.max(start, x.ts.getTime())) })).sort((a, b) => a.t - b.t)) {
-    if (x.status) idle = IDLE.has(x.status);
+    if (x.status && (tells || IDLE.has(x.status))) idle = x.status !== 'Charging';
     let wh: number | null = null;
     if (x.wh != null) { const d = x.wh - s.meter_start; if (d >= top && d <= limit) wh = top = d; }
     if (wh == null && !x.status) continue;
@@ -44,8 +47,8 @@ export function timeline(s: Pick<Session, 'started_at' | 'meter_start'>, samples
     if (all) sum = rows[to]!.t - rows[from]!.t;
     let acc = 0;
     for (let i = from; i < to - 1; i++) { acc += span(i, all); rows[i + 1]!.wh = base + (sum ? (delta * acc) / sum : 0); }
-    // Chargers that never report a status: no energy between two readings means idle.
-    if (!hasStatus && delta === 0) for (let i = from; i < to; i++) rows[i]!.idle = true;
+    // Chargers that never report a status, or not each change of it: no energy between two readings means idle.
+    if (delta === 0 && (!hasStatus || rows[to]!.t - rows[from]!.t >= QUIET_MS)) for (let i = from; i < to; i++) rows[i]!.idle = true;
     from = to;
   }
   return rows as Point[];
