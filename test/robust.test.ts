@@ -70,3 +70,10 @@ test('overlong connection addresses are refused at once, trailing slashes still 
   const { u } = await setup(), long = await upgrade('/' + '/'.repeat(8000) + 'x'); assert.match(long.head, /414/); long.socket.destroy();
   const fine = await upgrade(`/ws/${u.name}/CP1///`, 'Sec-WebSocket-Protocol: ocpp1.6\r\n'); assert.match(fine.head, /101/); fine.socket.on('error', () => {}); fine.socket.destroy();
 });
+
+test('the check for other sites cannot be avoided by writing the address differently', async () => {
+  const { u, c } = await setup(); await c.start('AABB'); const [s] = await u.sessions();
+  for (const path of ['/api', '/%61pi', '/a%70i']) assert.equal((await u.req('POST', `${path}/sessions/${s.id}/close`, undefined, { origin: 'https://evil.example' })).status, 403, path);
+  const r = await fetch(app.url + '/%61pi/me', { headers: { cookie: u.cookie } }); assert.equal(r.headers.get('cache-control'), 'no-store');
+  assert.equal((await u.sessions())[0].active, true);
+});

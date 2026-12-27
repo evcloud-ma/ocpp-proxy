@@ -24,11 +24,10 @@ app.addHook('onRequest', async (req, reply) => {
     'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
     ...(origin.startsWith('https:') ? { 'strict-transport-security': 'max-age=31536000' } : {}),
   });
-  if (req.url.startsWith('/api/')) {
-    reply.header('cache-control', 'no-store');
-    // Another site can make a browser send its cookie, but never an API key.
-    if (req.method !== 'GET' && req.method !== 'HEAD' && bearer(req) === null && req.headers.origin !== origin) throw new Failure(403, 'This request came from another site.');
-  }
+  // The matched route, not the address as it was typed: that can be written in more than one way.
+  if (req.routeOptions.url?.startsWith('/api/')) reply.header('cache-control', 'no-store');
+  // Another site can make a browser send its cookie, but never an API key.
+  if (req.method !== 'GET' && req.method !== 'HEAD' && bearer(req) === null && req.headers.origin !== origin) throw new Failure(403, 'This request came from another site.');
 });
 app.setErrorHandler((e: any, req, reply) => {
   const status = e instanceof Failure ? e.status : (e.statusCode ?? 500);
