@@ -59,7 +59,7 @@ export interface Input {
 /** Cars follow within 5 seconds, and the meter needs a moment too. */
 const FOLLOWS = 10_000;
 /** A car that takes less than this part of its limit leaves the rest to the others, until it takes nearly all of it. */
-const SPARE = 0.85, HUNGRY = 0.9;
+const SPARE = 0.85, HUNGRY = 0.9, FOLLOWING = 0.95;
 export type Reason = 'start' | 'room' | 'busy' | 'pause' | 'turn' | 'not-allowed' | 'no-meter';
 export interface Decision { id: number; limit: number; reason: Reason }
 
@@ -87,7 +87,8 @@ export function clock(timezone: string) {
 interface State {
   limit: number; changed: number; began: number;
   low?: number; high?: number; room?: number; // since when there is too little room, room for more, and room to start
-  takes: number; // cars take a little less than they are offered
+  takes?: number; // the part of its limit that it takes when it follows it. Cars take a little less than they are offered
+  own: number; // the most it takes by itself, in W, when that is less than its limit: its own maximum, or that of the charger
   cap: number; // what is left to a car that takes much less
   got: number; // energy for its share, to tell whose turn it is
   w: number;
@@ -185,14 +186,17 @@ export class Balancer {
     this.weights = new Map(i.cars.map((c) => [c.id, Math.max(0.01, c.share ?? rest)]));
     for (const c of i.cars) {
       let s = this.cars.get(c.id);
-      if (!s) this.cars.set(c.id, (s = { limit: c.limit ?? 0, changed: -Infinity, began: i.t, takes: 1, cap: Infinity, got: level, w: 0 }));
+      if (!s) this.cars.set(c.id, (s = { limit: c.limit ?? 0, changed: -Infinity, began: i.t, own: Infinity, cap: Infinity, got: level, w: 0 }));
       const offered = s.limit * perAmp(i, c), known = c.w !== null && c.at >= s.changed + this.rules.settle_s * 1000;
       if (known && offered && !c.idle) {
-        s.takes = Math.min(1, Math.max(0, c.w! / offered));
-        if (s.takes < SPARE) s.cap = Math.ceil((s.takes * s.limit) / SPARE); else if (s.takes > HUNGRY) s.cap = Infinity;
+        const takes = Math.min(1, Math.max(0, c.w! / offered));
+        if (takes < SPARE) s.cap = Math.ceil((takes * s.limit) / SPARE); else if (takes > HUNGRY) s.cap = Infinity;
+        if (takes >= SPARE) s.takes = Math.max(s.takes ?? 0, takes);
+        if (takes < (s.takes ?? 1) * FOLLOWING) s.own = c.w!; else if (c.w! > s.own / FOLLOWING) s.own = Infinity;
       }
-      // The power of a car is only known now and then. In between it takes the part of its limit that it took before.
-      s.w = c.idle ? 0 : known ? c.w! : offered * s.takes;
+      // The power of a car is only known now and then. In between it follows its limit, up to what it takes by itself: a
+      // car that takes 10 A of 16 A still takes 10 A when the limit goes down to 10 A.
+      s.w = c.idle ? 0 : known ? c.w! : Math.min(offered * (s.takes ?? 1), s.own);
     }
   }
   /** All shares together. Below 100% the rest stays unused, or goes to the cars without a share. */
@@ -205,8 +209,9 @@ export class Balancer {
       // A peak that is there already may be used in full. Going past the limit counts from the one below it.
       const room = (share: number, c?: Car) => (l.peak && share > 1 ? Math.max(this.room(l, i, target, house, 1, c), this.room(l, i, low, house, share, c)) : this.room(l, i, target, house, share, c));
       const most = Math.max(target, total > 1 && !hard(l) ? low + ((total - 1) * this.available(l, i, low, house)) / (l.minutes * 60 || 1) : 0);
+      // For an average, an amp counts as what the car really takes of it. A limit with consequences counts it in full.
       // What a car may take is given for the nominal voltage: 4.2 kW has to leave 6 A on three phases.
-      return { room, per: (c) => (l.of === 'car' ? 230 * c.phases : perAmp(i, c)), hard: hard(l), urgent: !l.minutes || this.ends(l, i) > most };
+      return { room, per: (c) => (l.of === 'car' ? 230 * c.phases : perAmp(i, c) * (hard(l) ? 1 : this.cars.get(c.id)!.takes ?? 1)), hard: hard(l), urgent: !l.minutes || this.ends(l, i) > most };
     });
     if (r.fuse_a !== null) i.amps!.forEach((a, k) => {
       const on = (c: Car) => c.phases === 3 || (c.phase ?? 1) === k + 1, cars = i.cars.filter(on).reduce((n, c) => n + this.cars.get(c.id)!.w / perAmp(i, c), 0);
@@ -263,13 +268,15 @@ export class Balancer {
   private available(l: Limit, i: Input, target: number, house: number) {
     if (!l.minutes) return Math.max(0, target - house);
     const { ws, left } = this.used(l, i);
-    return Math.max(0, target * l.minutes * 60 - ws + this.sums.get(l.minutes)!.car - house * Math.max(60, left));
+    return Math.max(0, target * (l.minutes * 60 + Math.max(0, 60 - left)) - ws + this.sums.get(l.minutes)!.car - house * Math.max(60, left));
   }
   private room(l: Limit, i: Input, target: number, house: number, share: number, c?: Car) {
     if (!l.minutes) return target - house + (share - 1) * Math.max(0, target - house);
-    // What is left of this period, over the time that is left. Its last minute counts as a full one: less would swing.
+    // What is left of this period, over the time that is left. Less than a minute would swing, so its last minute goes on into
+    // the next period, which has all of its budget. Otherwise the current would drop at the end of each period for nothing.
     const { ws, left } = this.used(l, i), s = this.sums.get(l.minutes)!, over = Math.max(60, left);
-    if (share === 1 && !c) return Math.min(Math.max(0, (target * l.minutes * 60 - ws) / over), target * 2) - house;
+    // It still may not take more than what is really left of this one.
+    if (share === 1 && !c) return Math.min(Math.max(0, Math.min((target * (l.minutes * 60 + over - left) - ws) / over, (target * l.minutes * 60 - ws) / Math.max(15, left))), target * 2) - house;
     // A share is of the whole period. As a share of what is left, it would always end at 100%.
     return Math.min((share * this.available(l, i, target, house) - (c ? s.by.get(c.id) ?? 0 : s.car)) / over, target * 2 * Math.max(1, share) - house);
   }

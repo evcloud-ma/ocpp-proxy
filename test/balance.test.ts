@@ -189,3 +189,19 @@ test('each charger counts with the voltage of its own phase', () => {
   const limit = (volts: number | (number | null)[], phases: 1 | 3, phase?: 1 | 2 | 3) => new Balancer({ limits: [{ w: phases * 2400, minutes: 0 }], margin_w: 0, start_s: 0 }).step({ t: T0, total_w: 0, meter_t: T0, peak_w: 0, volts, cars: [{ id: 1, phases, phase, max_a: 32, w: 0, at: 0 }] })[0]!.limit;
   assert.deepEqual([limit([240, 210, 240], 1, 1), limit([240, 210, 240], 1, 2), limit([240, 210, 240], 1), limit([240, 210, 240], 3), limit([240], 1, 2), limit(210, 1, 1), limit([240, null, 240], 1, 2), limit([210, null, null], 3)], [10, 11, 10, 10, 10, 11, 10, 11]);
 });
+
+test('a car or charger with a lower maximum of its own does not make the current dip at each quarter', () => {
+  // The charger stops at 10 A, whatever it is told, and its reading comes in a moment after the change has settled.
+  for (const own of [10, 32]) {
+    const b = new Balancer({ limits: [quarter()], margin_w: 50, raise_s: 30 }), takes: number[] = [], quarters: number[] = []; let told = 10, at = -99, w = 0, carAt = 0, ws = 0;
+    for (let s = 0; s < 4 * 3600; s++) {
+      if (s && s % 900 === 0) { quarters.push(ws / 900); ws = 0; }
+      const a = Math.min(told, own) * 0.95, car = a * 230, t = T0 + s * 1000; ws += 500 + car; if (s > 1800) takes.push(Math.min(told, own));
+      if (s % 60 === 7 || s - at === 32) { w = car; carAt = t; }
+      for (const d of b.step({ t, total_w: 500 + car, meter_t: t, peak_w: 2900, volts: 230, cars: [{ id: 1, phases: 1, max_a: 16, w, at: carAt, limit: 10 }] })) { told = d.limit; at = s; }
+    }
+    assert.ok(Math.min(...takes) >= (own === 10 ? 10 : 9), `${own} A: down to ${Math.min(...takes)} A`);
+    assert.ok(Math.max(...quarters) <= 2900, `${Math.max(...quarters)} W`);
+    if (own === 32) assert.ok(quarters.slice(2).every((x) => x > 2780), `uses the budget: ${quarters.map(Math.round)}`);
+  }
+});
