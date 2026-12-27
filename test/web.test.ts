@@ -5,7 +5,7 @@ process.env.DATABASE_URL ??= 'postgres://x/x'; process.env.APP_SECRET ??= 'x'.re
 const { totpAt } = await import('../src/server/crypto.ts');
 
 const app = new App(), mail = new Mailbox();
-before(async () => { await mail.listen(); await app.start({ SMTP_HOST: '127.0.0.1', SMTP_PORT: String(mail.port), OFFLINE_ALERT_SECONDS: '2', OCPP_PING_MS: '300', OCPP_DEAD_MS: '900' }); });
+before(async () => { await mail.listen(); await app.start({ SMTP_HOST: '127.0.0.1', SMTP_PORT: String(mail.port), OFFLINE_ALERT_SECONDS: '2', BALANCED_ALERT_SECONDS: '0.5', GRID_EVERY_MS: '50', OCPP_PING_MS: '300', OCPP_DEAD_MS: '900' }); });
 after(async () => { await app.stop(); mail.server.close(); });
 const code = (secret: string, shift = 0) => totpAt(secret, Math.floor(Date.now() / 30_000) + shift);
 
@@ -230,4 +230,25 @@ test('the texts of the report are kept as typed, per user', async () => {
   await u.ok('PATCH', '/api/me', { report: { header, notes } }); await u.ok('PATCH', '/api/me', { report: { notes: '' } });
   assert.deepEqual((await u.ok('GET', '/api/me')).report, { header, notes: '' }); assert.deepEqual((await other.ok('GET', '/api/me')).report, { header: '', notes: '' });
   for (const report of [{ header: 'x'.repeat(2001) }, { notes: 'x'.repeat(10_001) }, { header: 5 }]) assert.equal((await u.req('PATCH', '/api/me', { report })).status, 400);
+});
+
+test('a balanced charger that is lost during a session is reported sooner, with the limit it keeps', async () => {
+  const u = await app.user(), sims: Charger[] = []; await u.tag('AABB');
+  const add = async (name: string, session = true) => {
+    const { id } = await u.charger({ name, identity: name }), c = new Charger(app, `${u.name}/${name}`); sims.push(c);
+    c.on.SetChargingProfile = () => ({ status: 'Accepted' }); c.on.TriggerMessage = () => ({ status: 'Accepted' });
+    await c.boot(); await c.status(1, session ? 'Charging' : 'Available'); if (session) await c.start('AABB');
+    return id;
+  };
+  const balanced = await add('Balanced'), idle = await add('Idle', false); await add('Plain');
+  const { id } = await u.ok('POST', '/api/grids', { name: 'Home', timezone: 'UTC', enabled: true, rules: { limits: [{ w: 2990, minutes: 15, peak: true }], margin_w: 0, settle_s: 1, raise_s: 0, start_s: 0 }, chargers: [{ id: balanced }, { id: idle }] });
+  const meter = setInterval(() => void u.req('POST', `/api/grids/${id}/meter`, { total_w: 1000 }).catch(() => {}), 100);
+  await until(async () => (await u.overview()).chargers.find((c: any) => c.id === balanced).balance?.confirmed, 'a limit');
+  await sleep(700); const limit = (await u.overview()).chargers.find((c: any) => c.id === balanced).balance.limit;
+  const mine = () => mail.mails.map((m, i) => (m.to === `${u.name}@example.com` ? mail.text(i) : '')).filter(Boolean);
+  for (const c of sims) c.close();
+  await until(() => mine().some((t) => t.includes('Plain went silent')), 'both mails', 9000); clearInterval(meter);
+  const all = mine(); assert.equal(all.length, 2, all.join('\n---\n')); // nothing about the one without a session
+  assert.match(all[0]!, /Balanced lost its connection/); assert.ok(all[0]!.replace(/=?\s+/g, ' ').includes(`up to ${limit} A`), all[0]); assert.match(all[0]!.replace(/\s+/g, ' '), /when Home uses more/);
+  await sleep(600); assert.equal(mine().length, 2); // once
 });

@@ -56,6 +56,8 @@ export const config = {
     everyMs: Number(env.JOBS_EVERY_MS ?? 30_000),
     hourlyMs: Number(env.JOBS_HOURLY_MS ?? 3600_000),
     offlineAlertSeconds: Number(env.OFFLINE_ALERT_SECONDS ?? 300),
+    /** Sooner for a charger with load balancing: a peak is made within a quarter of an hour. A good connection can look silent for 45 seconds. */
+    balancedAlertSeconds: Number(env.BALANCED_ALERT_SECONDS ?? 120),
     staleSessionSeconds: Number(env.STALE_SESSION_SECONDS ?? 600),
   },
 };

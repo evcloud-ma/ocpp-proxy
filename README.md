@@ -38,6 +38,29 @@ it lists. "Explore again" repeats this.
   replace the limit of the running session.
 - "Read from charger" refuses the next card and shows its number. Neither the provider nor the tag list sees it.
 
+## Load balancing
+
+A grid is one connection to the network: a home with its own limits, hours, meter and chargers. It is off until you turn it
+on, on the Grids page.
+
+- Limits: the peak of the month, an average per 15, 30 or 60 minutes, power that may never be exceeded, power for the
+  chargers alone, and the main fuse per phase. Each can count at some hours only. The tightest one wins. No country is built in.
+- The share of a charger is a percentage of the available power, also when it is alone: 70% always leaves 30%. More than 100%,
+  for one charger or together, goes past a monthly peak or an average on purpose, never past a fuse or fixed power. The extra
+  peak that this makes is not used to go even higher. Chargers without a share divide what is left. No car can charge below
+  6 A, so a small share may get more than its percentage. When there is not even room for that for all, cars take turns.
+- The app sends a `ChargePointMaxProfile`, so the owner's and the provider's limits still count. A charger that refuses or
+  ignores it gets the limit of its running session changed instead. When balancing is turned off, the profile is removed.
+- The meter's readings come in over the API and are not stored: `POST /api/grids/<id>/meter` with
+  `{"total_w": 1840, "peak_w": 2992, "volts": 231, "amps": [6.1, 0.4, 1.5], "orders": [{"w": 4200, "minutes": 0, "of": "car"}]}`.
+  Only `total_w` is required, and it is negative when the home feeds in. Orders are extra limits that last as long as they are sent.
+  Without readings for a minute, charging falls back to a safe current.
+- `meter/` is a small container for at home that sends these readings from Home Assistant.
+- When a charger loses its connection during a session, it keeps the last limit it got. Its owner gets an email after 2 minutes
+  (other chargers: 5), to act before a peak is made. If this server itself goes down, the limit stays too, but nobody is told.
+
+`node tools/replay.ts` runs the same code against recorded readings, to try settings on a past month.
+
 ## API keys
 
 Each account can create keys on its Account page, which also explains how to use them. `Authorization: Bearer <key>`

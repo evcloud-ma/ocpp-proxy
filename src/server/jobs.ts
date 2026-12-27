@@ -1,20 +1,31 @@
 import { config } from './config.ts';
 import { maintainLogPartitions, sql } from './db.ts';
+import { gridStatus } from './grid.ts';
 import { sendMail } from './mail.ts';
 import { notify } from './notify.ts';
 import { linkOf, tickAll } from './ocpp/gateway.ts';
 import { closeSession, type Session } from './ocpp/sessions.ts';
 
 export async function runJobs() {
-  const { offlineAlertSeconds, staleSessionSeconds } = config.jobs;
-  // A charger went silent during a session.
+  const { offlineAlertSeconds, balancedAlertSeconds, staleSessionSeconds } = config.jobs;
+  // A charger went silent during a session. After a restart of this server, chargers first get the time to come back.
+  const soon = process.uptime() > balancedAlertSeconds ? balancedAlertSeconds : offlineAlertSeconds;
   const silent = await sql`
     update chargers c set offline_alerted = true
-    where not offline_alerted and last_seen_at < now() - make_interval(secs => ${offlineAlertSeconds})
+    from chargers x left join grids g on g.id = x.grid_id and g.enabled
+    where x.id = c.id and not c.offline_alerted and c.last_seen_at < now() - make_interval(secs => case when g.id is null then ${offlineAlertSeconds}::float8 else ${soon}::float8 end)
       and exists (select 1 from sessions s where s.charger_id = c.id and s.active)
-    returning id, user_id, name, last_seen_at, (select string_agg(coalesce(tag_name, 'Unknown tag'), ', ') from sessions s where s.charger_id = c.id and s.active) tags`;
+    returning c.id, c.user_id, c.name, c.last_seen_at, c.grid_phases, g.id grid_id, g.name grid_name, (select string_agg(coalesce(tag_name, 'Unknown tag'), ', ') from sessions s where s.charger_id = c.id and s.active) tags`;
   for (const c of silent) {
     const minutes = Math.round((Date.now() - c.last_seen_at.getTime()) / 60_000);
+    if (c.grid_id) {
+      const told = gridStatus(c.grid_id)?.chargers[c.id], kw = told ? (told.limit * 230 * c.grid_phases / 1000).toFixed(1) : '';
+      const last = !told ? 'It probably keeps charging at the last limit it got.' : told.limit ? `It probably keeps charging at the last limit it got: up to ${told.limit} A, about ${kw} kW.` : 'It was on hold, so it should not be charging now.';
+      notify(c.user_id, 'offline_in_session', { subject: `${c.name} lost its connection: load balancing cannot slow it down`, lines: [
+        `${c.name} has not answered for ${minutes} minutes while a session was running. Until it is back, the app cannot lower its power when ${c.grid_name} uses more.`, `${last}${told && !told.confirmed ? ' The charger did not confirm that limit, so it may be another one.' : ''}`,
+        'To stay below your limits, stop or slow down charging at the charger or in the car, or keep other large appliances off.', `Tag: ${c.tags}`, 'Load balancing goes on by itself when the charger reconnects.'] });
+      continue;
+    }
     notify(c.user_id, 'offline_in_session', { subject: `${c.name} went silent during a session`, lines: [`${c.name} has not answered for ${minutes} minutes while a session was running.`, `Tag: ${c.tags}`, 'The charger may still be charging. Its records will be completed when it reconnects.'] });
   }
   const idle = await sql`
