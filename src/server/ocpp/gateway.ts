@@ -25,6 +25,7 @@ export interface ChargerRow {
   tariff_id: number | null; last_boot: any; mask_local: boolean; config: ChargerConfig | null;
   /** 'unseen' when the provider has not heard the last boot, 'Pending' or 'Rejected' when it did not accept it. */
   provider_boot: string | null;
+  last_seen_at: Date | null;
 }
 /** What the charger told about itself: its settings, and which commands it turned out to support. */
 export interface ChargerConfig { at: string; firmware: string | null; keys: { key: string; value: string | null; readonly: boolean }[]; supports: Record<string, boolean> }
@@ -84,6 +85,9 @@ export class Link {
   private seenAt = 0;
   private alive = 0;
   private from = '';
+  private since = 0;
+  /** When the charger was last known to be connected, before this connection. Null if it never was. */
+  private lastSeen: Date | null | undefined;
 
   constructor(row: ChargerRow) { this.row = row; this.supports = { ...row.config?.supports }; }
 
@@ -96,10 +100,13 @@ export class Link {
 
   // ---- connections ----
 
-  async attach(ws: WebSocket, secure: boolean, from: string) {
+  async attach(ws: WebSocket, secure: boolean, from: string, seen: Date | null) {
     const old = this.peer, before = this.from;
     this.closeProvider();
     this.from = from;
+    // A connection that broke off soon does not count: the charger may still have to hand in what happened before it.
+    if (this.lastSeen === undefined) this.lastSeen = seen; else if (Date.now() - this.since > 600_000) this.lastSeen = new Date(this.alive);
+    this.since = Date.now();
     if (old?.open) {
       logFrame({ user_id: this.row.user_id, charger_id: this.row.id, peer: 'charger', dir: 'in', kind: 'invalid', action: null, msg_id: null, payload: `Connection replaced: a new one from ${from} took the place of the one from ${before}` });
       // A charger that lost its line comes back while its old connection only looks open. If the old side still answers, there are two.
@@ -540,12 +547,14 @@ export class Link {
 
   private async onStart(peer: Peer, id: unknown, p: any, raw: string, now: Date) {
     const idTag = text(p.idTag) ?? '', connector = int(p.connectorId, 1), meterStart = meterWh(p.meterStart) ?? 0;
-    const at = parseTime(p.timestamp);
+    let at = parseTime(p.timestamp);
     const answer = (tx: number, status: string) => peer.result(id, { transactionId: tx, idTagInfo: { status } });
 
     // The charger repeats the message when our first answer got lost.
     const old = await this.activeOn(connector);
-    if (old && at && same(old.id_tag, idTag) && old.meter_start === meterStart && old.started_at.getTime() === at.getTime()) return answer(old.tx_id, old.auth_status);
+    if (old && same(old.id_tag, idTag) && old.meter_start === meterStart && (old.started_at.getTime() === at?.getTime() || old.review.includes('clock'))) return answer(old.tx_id, old.auth_status);
+    // Without a clock of its own, a charger that starts before its first time sync tells the moment it was switched off, or built.
+    if (at && now.getTime() - at.getTime() > 300_000 && at.getTime() < (this.lastSeen ? this.lastSeen.getTime() - 300_000 : now.getTime() - 7 * 86_400_000)) at = null;
     if (old) await closeSession(old, { meterStop: null, at: old.last_sample_at ?? now, reason: null, review: ['missing-stop'] });
 
     // Some chargers start at once instead of asking about the card first.
@@ -1002,7 +1011,7 @@ export async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: 
         setTimeout(() => ws.terminate(), 3000).unref();
         return ws.close(1002, 'OCPP 1.6J is required');
       }
-      linkFor(row).attach(ws, req.headers['x-forwarded-proto'] === 'https', from).catch((e) => { console.error(e); ws.terminate(); });
+      linkFor(row).attach(ws, req.headers['x-forwarded-proto'] === 'https', from, row.last_seen_at).catch((e) => { console.error(e); ws.terminate(); });
     });
   } catch (e) { console.error('Upgrade failed:', e); refuse('500 Internal Server Error'); }
 }

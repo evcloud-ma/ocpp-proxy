@@ -128,6 +128,16 @@ test('wrong clocks and backwards meters are flagged, never negative', async () =
   [s] = await u.sessions(); assert.deepEqual(s.review, ['clock']);
 });
 
+test('a start from before the charger was last here has a wrong clock, one from while it was away does not', async () => {
+  const { u, c } = await setup(), ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
+  const seen = async (h: number) => { await app.halt(); await app.sql`update chargers set last_seen_at = ${ago(h)}`; await app.boot(); await c.connect(); };
+  await seen(5); const a = { timestamp: ago(27 * 24) }, tx = (await c.start('AABB', 1000, a)).payload.transactionId;
+  assert.equal((await c.start('AABB', 1000, a)).payload.transactionId, tx); // the same message again
+  await c.stop(tx, 2000); let [s] = await u.sessions(); assert.deepEqual(s.review, ['clock']); assert.ok(Date.now() - Date.parse(s.started_at) < 60_000);
+  await c.stop((await c.start('AABB', 2000, { timestamp: ago(3) })).payload.transactionId, 3000, { timestamp: ago(1) });
+  s = (await u.sessions()).find((x: any) => x.meter_start === 2000); assert.deepEqual([s.review, s.started_at.slice(0, 16)], [[], ago(3).slice(0, 16)]);
+});
+
 test('stops for unknown transactions are kept for review', async () => {
   const { u, c } = await setup();
   assert.equal((await c.stop(4242, 900)).type, 3); assert.equal((await c.stop(-1, 900)).type, 3);
