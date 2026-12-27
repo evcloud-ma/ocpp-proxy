@@ -43,6 +43,14 @@ test('discovery learns settings and commands from the charger itself', async () 
   keys.Later = ['1']; await u.ok('POST', `/api/chargers/${id}/discover`); assert.ok((await get()).config.keys.some((k: any) => k.key === 'Later'));
 });
 
+test('a charger that boots while it is being explored is not explored twice', async () => {
+  const u = await app.user(); await u.charger();
+  const c = new Charger(app, `${u.name}/CP1`); c.on.TriggerMessage = () => undefined; // no answer, so exploring takes a while
+  await c.connect(); await until(() => c.of('TriggerMessage').length, 'exploring'); await c.call('BootNotification', BOOT);
+  const f = await until(async () => (await u.overview()).chargers[0].config, 'discovery'); await sleep(300);
+  assert.equal(f.firmware, BOOT.firmwareVersion); assert.equal(c.of('GetConfiguration').length, 1);
+});
+
 test('a charger that knows next to nothing is still explored', async () => {
   const { known } = await setup((c) => { c.on['*'] = NO(); c.on.GetLocalListVersion = () => undefined; });
   const f = await known(); // one request is not even answered

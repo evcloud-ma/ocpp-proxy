@@ -595,7 +595,8 @@ export class Link {
     clearTimeout(this.setupTimer);
     this.setupTimer = setTimeout(async () => {
       try {
-        if (!this.row.config || this.row.config.firmware !== text(this.row.last_boot?.firmwareVersion)) await this.discover();
+        // Checked when its turn comes: a boot during an exploration must not start a second one.
+        await this.oneByOne(async () => { if (!this.row.config || this.row.config.firmware !== text(this.row.last_boot?.firmwareVersion)) await this.explore(); });
       } catch (e) { if (!(e instanceof CallError || e instanceof NoAnswer)) console.error('Charger setup:', e); }
     }, config.ocpp.discoverMs);
   }
@@ -613,6 +614,7 @@ export class Link {
   /** Explores the charger with requests that change nothing. Nothing here depends on its brand or model. */
   discover() { return this.oneByOne(() => this.explore()); }
   private async explore() {
+    const peer = this.peer;
     this.supports = {};
     let keys: ChargerConfig['keys'] = [];
     const ask = async (action: string, payload: unknown) => { try { return await this.command(action, payload); } catch (e) { if (!(e instanceof CallError)) throw e; return null; } };
@@ -626,6 +628,8 @@ export class Link {
       // A charger that ignores one unusual request may still answer the next.
       try { await ask(action, payload); } catch (e) { if (!this.online || !(e instanceof NoAnswer)) throw e; this.supports[action] = false; }
     }
+    // After a reconnect the first answers may be from before a firmware change.
+    if (this.peer !== peer) throw new NoAnswer('The charger reconnected');
     await this.saveConfig({ at: new Date().toISOString(), firmware: text(this.row.last_boot?.firmwareVersion), keys, supports: this.supports });
   }
   /** Remembers from any answer, also to the provider's requests, whether the charger knows a command. */
