@@ -149,6 +149,11 @@ alter table chargers add column provider_boot text;
 `, `
 -- When a waiting message may be sent again, and when the provider first failed to take it.
 alter table provider_queue add column next_at timestamptz not null default now(), add column tried_at timestamptz;
+`, `
+-- 0: counts, 1: looks wrong and does not count until someone looked at it, 2: taken out by hand.
+alter table samples add column flag smallint not null default 0;
+-- The meter values as the charger reported them, kept when others are used. readings_rev grows whenever a flag changes.
+alter table sessions add column reported_start numeric, add column reported_stop numeric, add column reviewed_at timestamptz, add column readings_rev int not null default 0;
 `];
 
 export async function migrate() {

@@ -160,6 +160,7 @@ dialog .toast{position:static;margin-top:1rem}
 .readings td{white-space:nowrap}
 .readings thead th{position:sticky;top:0;background:var(--bg);z-index:1}
 .readings .space td{padding:0;border:0}
+.review{margin-bottom:2.5rem}.review .readings{height:auto;max-height:24rem}.review .readings-head,.review dl{margin-top:1.25rem}
 .p1{--graph:var(--p1)}
 .p2{--graph:var(--p2)}
 .p3{--graph:var(--p3)}

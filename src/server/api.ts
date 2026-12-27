@@ -7,7 +7,7 @@ import { bad, date, Failure, id, missing, opt, str } from './http.ts';
 import { assertPublicHost, IDENTITY, linkOf, reloadCharger } from './ocpp/gateway.ts';
 import { flushLogs } from './ocpp/log.ts';
 import { CallError, NoAnswer } from './ocpp/peer.ts';
-import { closeSession, priceSession, type Session } from './ocpp/sessions.ts';
+import { closeSession, type Correction, correct, priceSession, review, type Session } from './ocpp/sessions.ts';
 import { validateTariff } from './tariff.ts';
 
 type Dict = Record<string, any>;
@@ -251,8 +251,8 @@ export function apiRoutes(app: FastifyInstance) {
   /** The readings after number `after`, as compact rows. The browser keeps what it has and asks only for what it misses. */
   app.get<Req>('/api/sessions/:id/readings', async (req) => {
     const s = await session(req.user.id, req.params.id), after = Math.min(2e9, Math.max(0, Math.trunc(Number(req.query.after)) || 0));
-    const rows = await sql`select n, round(extract(epoch from ts) * 1000)::float8 t, wh, power_w, soc, status, offered_a, currents, powers, volts from samples where session_id = ${s.id} and n > ${after} order by n limit 5000`;
-    return { count: s.sample_count, readings: rows.map((x) => [x.n, x.t, x.wh, x.power_w, x.soc, x.status, x.offered_a, x.currents, x.powers, x.volts]) };
+    const rows = await sql`select n, round(extract(epoch from ts) * 1000)::float8 t, wh, power_w, soc, status, offered_a, currents, powers, volts, flag from samples where session_id = ${s.id} and n > ${after} order by n limit 5000`;
+    return { count: s.sample_count, readings: rows.map((x) => [x.n, x.t, x.wh, x.power_w, x.soc, x.status, x.offered_a, x.currents, x.powers, x.volts, x.flag]) };
   });
   app.post<Req>('/api/sessions/:id/stop', async (req) => {
     const s = await session(req.user.id, req.params.id);
@@ -265,6 +265,25 @@ export function apiRoutes(app: FastifyInstance) {
     const s = await session(req.user.id, req.params.id);
     if (!s.active) bad('This session has already ended.');
     await closeSession(s, { meterStop: null, at: s.last_sample_at, reason: null, review: ['missing-stop', 'closed-by-hand'] });
+    return { ok: true };
+  });
+
+  /** Corrects an ended session, or confirms it as it is. With `preview` it only tells what would come out. */
+  app.post<Req>('/api/sessions/:id/review', async (req) => {
+    const s = await session(req.user.id, req.params.id), b = req.body ?? {}, c: Correction = {};
+    if (s.active) bad('This session is still running. Review it when it has ended.');
+    if (b.remove !== undefined) {
+      if (!Array.isArray(b.remove) || b.remove.length > 100_000 || !b.remove.every((n: unknown) => Number.isInteger(n) && (n as number) > 0 && (n as number) < 2 ** 31)) bad('The readings to leave out must be a list of their numbers.');
+      c.remove = b.remove;
+    }
+    for (const [k, what] of [['meter_start', 'The meter value at the start'], ['meter_stop', 'The meter value at the end']] as const) {
+      if (b[k] === undefined) continue;
+      if (typeof b[k] !== 'number' || !(b[k] >= 0 && b[k] <= 1e10)) bad(`${what} must be a number of Wh.`);
+      c[k] = b[k];
+    }
+    if ((c.meter_stop ?? s.meter_stop ?? 0) < (c.meter_start ?? s.meter_start)) bad('The meter value at the end cannot be below the one at the start.');
+    if (b.preview === true) return correct(s, c);
+    await review(s, c);
     return { ok: true };
   });
 

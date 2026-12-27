@@ -42,6 +42,8 @@ export const config = {
     reportMs: Number(env.OCPP_REPORT_MS ?? 2_000),
     heartbeatSeconds: 300,
   },
+  /** How much more energy than the time allows is still taken as normal, because clocks and meters are not exact. */
+  readingSlackWh: Number(env.READING_SLACK_WH ?? 1500),
   jobs: {
     everyMs: Number(env.JOBS_EVERY_MS ?? 30_000),
     offlineAlertSeconds: Number(env.OFFLINE_ALERT_SECONDS ?? 300),

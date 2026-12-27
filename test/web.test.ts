@@ -157,7 +157,7 @@ test('readings are numbered, pushed to open pages, and fetched from any number o
   const tx = (await c.start('LIVETAG', 1000, { timestamp: at(0) })).payload.transactionId;
   const meter = (s: number, wh: number, power: number) => c.call('MeterValues', { connectorId: 1, transactionId: tx, meterValue: [{ timestamp: at(s), sampledValue: [{ value: String(wh) }, { value: String(power), measurand: 'Power.Active.Import' }] }] });
   await meter(60, 2000, 7000); await until(() => events().length === 1, 'the first push');
-  const [e] = events(); assert.deepEqual(e.samples, [[1, now - 3540_000, 2000, 7000, null, null, null, null, null, null]]); assert.equal(e.live.last_wh, 2000); assert.equal(e.live.sample_count, 1); assert.equal(e.live.cost.incl_vat, 0.5);
+  const [e] = events(); assert.deepEqual(e.samples, [[1, now - 3540_000, 2000, 7000, null, null, null, null, null, null, 0]]); assert.equal(e.live.last_wh, 2000); assert.equal(e.live.sample_count, 1); assert.equal(e.live.cost.incl_vat, 0.5);
   await c.status(1, 'SuspendedEV'); await meter(120, 3000, 0); await meter(90, 2500, 5000); await until(() => events().length === 4, 'all pushes');
   assert.deepEqual(events().map((x) => x.samples[0][0]).sort(), [1, 2, 3, 4]);
   const [s] = await u.sessions(), get = (after: number) => u.ok('GET', `/api/sessions/${s.id}/readings?after=${after}`);
@@ -173,7 +173,7 @@ test('readings from before the numbering get their numbers in order of time', as
   try {
     const u = await old.user(), { id } = await u.charger(); await u.tag('T'); const c = new Charger(old, `${u.name}/CP1`); await c.boot(); await c.start('T', 0); await c.start('T', 0, { connectorId: 2 });
     await old.halt();
-    await old.sql.unsafe(`alter table samples drop column n, drop column offered_a, drop column currents, drop column powers, drop column volts; alter table connectors add column limits jsonb; drop table api_keys; alter table users drop column report_header, drop column report_notes; alter table chargers drop column provider_boot; alter table provider_queue drop column next_at, drop column tried_at; alter table sessions drop column sample_count; delete from samples; delete from migrations where version >= 4`);
+    await old.sql.unsafe(`alter table samples drop column n, drop column offered_a, drop column currents, drop column powers, drop column volts; alter table connectors add column limits jsonb; drop table api_keys; alter table users drop column report_header, drop column report_notes; alter table chargers drop column provider_boot; alter table provider_queue drop column next_at, drop column tried_at; alter table samples drop column flag; alter table sessions drop column reported_start, drop column reported_stop, drop column reviewed_at, drop column readings_rev; alter table sessions drop column sample_count; delete from samples; delete from migrations where version >= 4`);
     await old.sql`insert into samples (session_id, ts, wh) select s.id, now() - n * interval '1 minute', 100 - n from sessions s, generate_series(1, 50) n where s.connector_id = 1`;
     await old.boot();
     const list = await u.sessions(`?charger=${id}`), one = list.find((x) => x.connector_id === 1), two = list.find((x) => x.connector_id === 2);

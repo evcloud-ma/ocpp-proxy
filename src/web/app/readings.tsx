@@ -105,7 +105,7 @@ function seriesOf(s: Any, rows: Sample[], relative: boolean): Series[] {
     const all = PHASE.map((name, i) => ({ name, look: `p${i + 1}`, dots: of((x) => value(x)?.[i]) })).filter((l) => l.dots.length), used = all.filter((l) => l.dots.some((d) => d.v > 0.05));
     return used.length ? used : all.slice(0, 1); // a phase that never carried anything is not worth a line
   };
-  const meter = of((x) => (x[2] == null ? null : (x[2] - base) / 1000)).filter((d) => d.t >= start), power = of((x) => (x[3] == null ? null : x[3] / 1000)), soc = of((x) => x[4]);
+  const meter = of((x) => (x[2] == null || x[10] ? null : (x[2] - base) / 1000)).filter((d) => d.t >= start), power = of((x) => (x[3] == null ? null : x[3] / 1000)), soc = of((x) => x[4]);
   meter.unshift({ t: start, v: (s.meter_start - base) / 1000 });
   if (stop && s.meter_stop != null && stop >= meter.at(-1)!.t) meter.push({ t: stop, v: (s.meter_stop - base) / 1000 });
   if (meter.length > 1) list.push({ id: 'energy', name: relative ? 'Energy this session' : 'Meter reading', note: `${kwh((s.meter_stop ?? s.last_wh ?? s.meter_start) - base)} kWh`, lines: [{ name: 'Energy', look: '', dots: meter }], unit: 'kWh', decimals: 2 });
@@ -138,7 +138,7 @@ function Graphs({ s, rows, series }: { s: Any; rows: Sample[]; series: Series[] 
 }
 
 /** Every reading in a list. Only the rows on screen exist, so its length does not matter. */
-function List({ s, rows: all, relative, show }: { s: Any; rows: Sample[]; relative: boolean; show: (id: string) => boolean }) {
+export function List({ s, rows: all, relative, show, pick }: { s: Any; rows: Sample[]; relative: boolean; show: (id: string) => boolean; pick?: { out: Set<number>; toggle: (n: number) => void } }) {
   const reported = useMemo(() => all.some((x) => x[9]), [all]), phases = (v: Phases, d: number) => (v ? v.filter((a) => a != null).map((a) => amount(a!, d)).join(' / ') : '');
   const columns = ([
     ['energy', relative ? 'Energy' : 'Meter', (x) => (x[2] != null ? `${relative ? x[2] - s.meter_start : x[2]} Wh` : '')],
@@ -152,11 +152,11 @@ function List({ s, rows: all, relative, show }: { s: Any; rows: Sample[]; relati
   const look = () => { const el = box.current; if (!el) return; const a = Math.floor(el.scrollTop / row), b = Math.ceil((el.scrollTop + el.clientHeight) / row); setSeen((o) => (o[0] === a && o[1] === b ? o : [a, b])); };
   useLayoutEffect(() => { const h = box.current?.querySelector('tbody tr.reading')?.getBoundingClientRect().height; if (h && Math.abs(h - row) > 0.5) setRow(h); });
   useLayoutEffect(look, [row, count]);
-  const space = (n: number) => n > 0 && <tr aria-hidden="true" class="space"><td colSpan={columns.length + 2} style={{ height: `${n * row}px` }} /></tr>;
+  const space = (n: number) => n > 0 && <tr aria-hidden="true" class="space"><td colSpan={columns.length + 3} style={{ height: `${n * row}px` }} /></tr>;
   return (
-    <div ref={box} class="table-wrap readings" tabIndex={0} role="region" aria-label="All readings" onScroll={look}><table aria-rowcount={count + 1}><thead><tr><th>Time</th>{columns.map(([, name]) => <th key={name} class="end">{name}</th>)}<th class="end">Status</th></tr></thead><tbody>
+    <div ref={box} class="table-wrap readings" tabIndex={0} role="region" aria-label="All readings" onScroll={look}><table aria-rowcount={count + 1}><thead><tr>{pick && <th>Counts</th>}<th>Time</th>{columns.map(([, name]) => <th key={name} class="end">{name}</th>)}<th class="end">Status</th></tr></thead><tbody>
       {space(from)}
-      {all.slice(from, to).map((x, i) => <tr key={x[0]} class="reading" aria-rowindex={from + i + 2}><td>{when(new Date(x[1]).toISOString(), true)}</td>{columns.map(([, name, cell]) => <td key={name} class="end num">{cell(x)}</td>)}<td class="end">{x[5] ?? ''}</td></tr>)}
+      {all.slice(from, to).map((x, i) => <tr key={x[0]} class="reading" aria-rowindex={from + i + 2}>{pick && <td><input type="checkbox" checked={!pick.out.has(x[0])} onChange={() => pick.toggle(x[0])} aria-label={`Use the reading of ${when(new Date(x[1]).toISOString(), true)}`} /></td>}<td>{when(new Date(x[1]).toISOString(), true)}</td>{columns.map(([, name, cell]) => <td key={name} class="end num">{cell(x)}</td>)}<td class="end">{x[5] ?? ''}{x[10] ? <span class="chip warn">{x[10] === 1 ? 'Looks wrong' : 'Left out'}</span> : null}</td></tr>)}
       {space(count - to)}
     </tbody></table></div>
   );

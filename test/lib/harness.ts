@@ -31,7 +31,7 @@ export class App {
     const dbUrl = ADMIN.replace(/\/[^/]*$/, `/${this.db}`);
     this.port = await freePort(); this.url = `http://127.0.0.1:${this.port}`;
     this.env = { PATH: process.env.PATH!, TZ: 'UTC', DATABASE_URL: dbUrl, APP_SECRET: 'x'.repeat(40), PORT: String(this.port), PUBLIC_URL: this.url, ALLOW_PRIVATE_PROVIDERS: 'true',
-      OCPP_PROVIDER_TIMEOUT_MS: '1000', OCPP_PROVIDER_RETRY_MS: '150', OCPP_PROVIDER_CONNECT_MS: '1000', OCPP_CHARGER_TIMEOUT_MS: '1000', JOBS_EVERY_MS: '200', OCPP_DISCOVER_MS: '60000', OCPP_QUEUE_RETRY_MS: '100', OCPP_QUEUE_GIVE_UP_MS: '3000', ...extra };
+      OCPP_PROVIDER_TIMEOUT_MS: '1000', OCPP_PROVIDER_RETRY_MS: '150', OCPP_PROVIDER_CONNECT_MS: '1000', OCPP_CHARGER_TIMEOUT_MS: '1000', JOBS_EVERY_MS: '200', OCPP_DISCOVER_MS: '60000', OCPP_QUEUE_RETRY_MS: '100', READING_SLACK_WH: '100000', OCPP_QUEUE_GIVE_UP_MS: '3000', ...extra };
     this.sql = postgres(dbUrl, { max: 2, types: { num: { to: 1700, from: [20, 1700], parse: (x: string) => Number(x), serialize: String } } });
     await this.boot();
     return this;

@@ -158,7 +158,8 @@ export const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: zone, ye
 
 export const REVIEW: Record<string, string> = {
   'missing-stop': 'The charger never reported the end. The last reading was used.', 'missing-start': 'Only the end was reported, so the energy is unknown.',
-  meter: 'The meter value was missing or lower than before.', clock: 'The charger sent a wrong date, so the time it was received was used.',
+  readings: 'Some meter readings cannot be right and were left out: the meter ran backwards, or faster than the charger can deliver.',
+  meter: 'The meter value at the start or the end was missing or cannot be right.', clock: 'The charger sent a wrong date, so the time it was received was used.',
   'not-authorized': 'The tag was refused, but the charger reported a session.', 'closed-by-hand': 'Closed by hand.', 'provider-lost': 'The provider did not take all messages of this session, so its own record may be incomplete.',
 };
 const TONE: Record<string, string> = { Available: 'ok', Preparing: 'warn', Charging: 'busy', SuspendedEV: 'warn', SuspendedEVSE: 'warn', Finishing: 'warn', Reserved: 'warn', Unavailable: 'off', Faulted: 'fault' };

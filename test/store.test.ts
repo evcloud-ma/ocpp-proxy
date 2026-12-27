@@ -30,3 +30,7 @@ test('a failed load keeps what is there and works the next time', async () => {
   const s = server(3); s.fail = true; await s.store.upTo(3); assert.equal(s.store.error, 'offline'); assert.equal(s.store.loaded, false);
   s.fail = false; s.store.push([row(3)]); await wait(); assert.deepEqual(nums(s.store), [1, 2, 3]); assert.equal(s.store.error, null);
 });
+test('marks that changed on the server load the readings again', async () => {
+  const s = server(3); s.store.version(0); await s.store.upTo(3); s.store.version(0); assert.equal(s.asked.length, 1);
+  s.store.version(1); await wait(); assert.deepEqual(nums(s.store), [1, 2, 3]); assert.deepEqual(s.asked, [0, 0]);
+});
