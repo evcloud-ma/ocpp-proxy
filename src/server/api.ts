@@ -264,7 +264,7 @@ export function apiRoutes(app: FastifyInstance) {
   app.post<Req>('/api/sessions/:id/close', async (req) => {
     const s = await session(req.user.id, req.params.id);
     if (!s.active) bad('This session has already ended.');
-    await closeSession(s, { meterStop: null, at: s.last_sample_at, reason: null, review: ['missing-stop', 'closed-by-hand'] });
+    await closeSession(s, { meterStop: null, at: null, reason: null, review: ['missing-stop', 'closed-by-hand'] });
     return { ok: true };
   });
 

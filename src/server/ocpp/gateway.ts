@@ -555,7 +555,7 @@ export class Link {
     if (old && same(old.id_tag, idTag) && old.meter_start === meterStart && (old.started_at.getTime() === at?.getTime() || old.review.includes('clock'))) return answer(old.tx_id, old.auth_status);
     // Without a clock of its own, a charger that starts before its first time sync tells the moment it was switched off, or built.
     if (at && now.getTime() - at.getTime() > 300_000 && at.getTime() < (this.lastSeen ? this.lastSeen.getTime() - 300_000 : now.getTime() - 7 * 86_400_000)) at = null;
-    if (old) await closeSession(old, { meterStop: null, at: old.last_sample_at ?? now, reason: null, review: ['missing-stop'] });
+    if (old) await closeSession(old, { meterStop: null, at: null, reason: null, review: ['missing-stop'] });
 
     // Some chargers start at once instead of asking about the card first.
     const read = !this.pendingFor(idTag, connector) && at !== null && now.getTime() - at.getTime() < 60_000 && this.readDone(idTag);

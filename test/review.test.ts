@@ -69,3 +69,13 @@ test('a start without a meter value takes the first reading', async () => {
   const s = await begin(); await s.stop(1, 1000); const tx = (await s.c.start('AABB', undefined as any, { meterStart: 'none', timestamp: s.at(10) })).payload.transactionId;
   await s.c.meter(tx, 5_000_000, {}, {}); await s.c.stop(tx, 5_000_900); assert.deepEqual([(await s.one()).energy_wh, (await s.one()).review], [900, ['meter']]);
 });
+
+test('a session without an end stops at the last moment that is known, not when it is closed', async () => {
+  const ended = async (s: any) => { await s.u.ok('POST', `/api/sessions/${(await s.one()).id}/close`); return Math.round((Date.parse((await s.one()).stopped_at) - Date.parse(s.at(0))) / MIN); };
+  const status = (s: any, m: number, status: string) => s.c.call('StatusNotification', { connectorId: 1, status, errorCode: 'NoError', timestamp: s.at(m) });
+  assert.equal(await ended(await begin(22)), 0);
+  const a = await begin(22); await status(a, 5, 'Charging'); assert.equal(await ended(a), 5);
+  const b = await begin(22); await status(b, 5, 'Charging'); await b.read(60, 3000); await status(b, 300, 'Available'); assert.equal(await ended(b), 60); // it may have been away in between
+  await app.sql`update chargers set connected_at = now() - interval '30 hours'`;
+  const d = await begin(22); await app.sql`update chargers set connected_at = now() - interval '30 hours' where id = ${d.id}`; await d.read(60, 3000); await status(d, 300, 'Available'); assert.equal(await ended(d), 300);
+});

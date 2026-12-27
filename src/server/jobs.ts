@@ -26,7 +26,7 @@ export async function runJobs() {
     select s.* from sessions s join connectors k on k.charger_id = s.charger_id and k.connector_id = s.connector_id
     where s.active and k.status = 'Available' and k.updated_at < now() - make_interval(secs => ${staleSessionSeconds}) and k.updated_at > s.started_at`;
   for (const s of stale) {
-    if (linkOf(s.charger_id!)?.online) await closeSession(s, { meterStop: null, at: s.last_sample_at, reason: null, review: ['missing-stop'] });
+    if (linkOf(s.charger_id!)?.online) await closeSession(s, { meterStop: null, at: null, reason: null, review: ['missing-stop'] });
   }
   await tickAll();
 }

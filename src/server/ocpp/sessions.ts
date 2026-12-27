@@ -149,6 +149,16 @@ export async function addReadings(s: Session, readings: Reading[], received: Dat
   if (!s.active) emit(s.user_id, { type: 'session', id: s.id }); // late readings of an ended session
 }
 
+/**
+ * The last moment at which something is known about a session whose end was never reported: its last reading or status,
+ * or when its connector was free again, if the charger was connected all along. Never the moment someone looks.
+ */
+async function lastKnown(s: Session): Promise<Date> {
+  const [r] = await sql`select max(x.ts) filter (where x.status is distinct from 'Available') last, min(x.ts) filter (where x.status = 'Available') free, (select connected_at from chargers where id = ${s.charger_id}) since from samples x where x.session_id = ${s.id}`;
+  const last: Date = r!.last && r!.last > s.started_at ? r!.last : s.started_at;
+  return r!.free && r!.free > last && r!.since && r!.since <= last ? r!.free : last;
+}
+
 /** Ends a session, computes energy and price, and notes anything a person should check. */
 export async function closeSession(s: Session, o: { meterStop: number | null; at: Date | null; reason: string | null; review?: string[] }) {
   const review = new Set([...s.review.filter((r) => r !== 'missing-stop'), ...(o.review ?? [])]);
@@ -160,7 +170,7 @@ export async function closeSession(s: Session, o: { meterStop: number | null; at
     if (stop < s.meter_start || above > 1 || stop - s.meter_start > atMost(HARD_W, Date.now() - s.started_at.getTime())) { review.add('meter'); stopWh = best; }
     else if (above) { await sql`update samples set flag = 1 where session_id = ${s.id} and flag = 0 and wh > ${stop + ROUNDING_WH}`; await markReadings(s); review.add('readings'); }
   }
-  let at = o.at ?? new Date();
+  let at = o.at ?? await lastKnown(s);
   if (at < s.started_at) { review.add('clock'); at = s.started_at; }
   const cost = await priceSession(s, at, stopWh);
   const [row] = await sql<Session[]>`update sessions set ${sql({
