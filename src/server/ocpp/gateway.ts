@@ -618,7 +618,13 @@ export class Link {
   private async onStop(peer: Peer, id: unknown, p: any, raw: string, now: Date) {
     const done = () => peer.result(id, p.idTag ? { idTagInfo: { status: 'Accepted' } } : {});
     const at = parseTime(p.timestamp), meterStop = num(p.meterStop), reason = text(p.reason, 50) ?? 'Local';
-    const s = await this.byTx(p.transactionId);
+    let s = await this.byTx(p.transactionId);
+    // Chargers use a placeholder such as 0 for every transaction whose start was never answered. Only the same stop is a repeat.
+    if (s && !s.active && s.review.includes('missing-start')) {
+      const [again] = await sql`select 1 from sessions where charger_id = ${this.row.id} and tx_id = ${s.tx_id} and meter_stop is not distinct from ${meterStop} ${at ? sql`and stopped_at = ${at}` : sql``} limit 1`;
+      if (again) return done();
+      s = null;
+    }
     if (!s) {
       // Started before this app knew the charger, or its StartTransaction never got through.
       await sql`insert into sessions ${sql({

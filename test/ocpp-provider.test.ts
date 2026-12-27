@@ -341,3 +341,9 @@ test('a provider that is connected but silent counts as down, and is caught up w
   await until(async () => (await c.auth('GOOD')) === 'Accepted', 'recovery', 9000);
   await until(() => states(p).at(-1) === 'Preparing', 'the missed status', 9000);
 });
+
+test('stops with the same placeholder number are different sessions, unless they are the same stop', async () => {
+  const { u, p, c } = await setup(), at = new Date(Date.now() - 60_000).toISOString();
+  await c.stop(0, 5000, { timestamp: at }); await c.stop(0, 9000); await c.stop(0, 5000, { timestamp: at });
+  assert.deepEqual((await u.sessions()).map((s) => s.meter_stop).sort(), [5000, 9000]); assert.equal(p.of('StopTransaction').length, 2);
+});
