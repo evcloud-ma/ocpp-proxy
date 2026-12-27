@@ -16,6 +16,8 @@ import { addSample, push, addReadings, closeSession, startMail, type Session } f
 
 const PROTOCOL = 'ocpp1.6';
 const LOCAL_TX_MIN = 1_500_000_000;
+/** Unanswered messages in a row after which the provider counts as down. */
+const MAX_SILENT = 3;
 
 export interface ChargerRow {
   id: number; user_id: number; identity: string; name: string; password: string | null;
@@ -56,6 +58,8 @@ export class Link {
   private bootTimer: NodeJS.Timeout | undefined;
   private syncTimer: NodeJS.Timeout | undefined;
   private retries = 0;
+  /** Messages in a row that the provider left without an answer, also across its connections. */
+  private silent = 0;
   /** Set from the moment the provider is connected until it heard a boot that it missed. Other messages wait for it. */
   private booting: { over: Promise<void>; end: () => void } | null = null;
   private spoke = false;
@@ -162,7 +166,7 @@ export class Link {
   private closeProvider() {
     clearTimeout(this.retryTimer); clearTimeout(this.bootTimer); clearTimeout(this.syncTimer); this.bootOver();
     const p = this.provider;
-    this.provider = null; this.providerState = 'off'; this.providerRefused = null; this.providerError = null; this.retries = 0;
+    this.provider = null; this.providerState = 'off'; this.providerRefused = null; this.providerError = null; this.retries = 0; this.silent = 0;
     if (p) { p.ws.close(); setTimeout(() => p.ws.terminate(), 3000).unref(); }
   }
 
@@ -172,7 +176,9 @@ export class Link {
     this.firstAttempt = new Promise((done) => {
       const fail = (message: string) => {
         if (this.provider !== peer) return done();
-        const wasUp = this.providerState === 'connected';
+        // A connection on which nothing gets answered is no better than none.
+        const wasUp = this.providerState === 'connected' && !this.silent;
+        if (this.silent >= MAX_SILENT) message = 'It accepts the connection but does not answer';
         this.provider = null; this.providerState = 'down'; this.providerRefused = null; this.providerError = message;
         clearTimeout(this.bootTimer); clearTimeout(this.syncTimer); this.bootOver();
         done(); this.changed();
@@ -208,7 +214,8 @@ export class Link {
       ws.on('close', (code, reason) => { clearInterval(ping); fail(error !== 'Connection closed' ? error : `Connection closed (${code}${reason.length ? ' ' + reason : ''})`); });
       ws.on('open', () => {
         if (this.provider !== peer) return ws.close();
-        this.providerState = 'connected'; this.providerError = null; this.retries = 0;
+        this.providerState = 'connected'; this.providerError = null;
+        if (!this.silent) this.retries = 0;
         const missed = this.bootComing ? null : this.row.provider_boot;
         if (missed) {
           this.providerRefused = missed === 'unseen' ? null : missed;
@@ -223,12 +230,28 @@ export class Link {
     });
   }
 
+  /**
+   * Every message to the provider. After one without an answer the next ones wait less, and after a few the
+   * connection counts as down, so that a provider that only looks alive does not hold up the charger.
+   */
+  private async askProvider(action: string, payload: unknown, o: { raw?: string; id?: string } = {}): Promise<Answer> {
+    const p = this.provider;
+    if (!p) throw new NoAnswer('Provider not available');
+    const timeout = Math.min(config.ocpp.providerTimeoutMs, this.silent ? 3000 : action === 'Heartbeat' || action === 'StatusNotification' ? 5000 : Infinity);
+    const answered = () => { if (this.provider === p) this.silent = this.retries = 0; };
+    try { const a = await p.call(action, payload, { timeout, ...o }); answered(); return a; } catch (e) {
+      if (e instanceof CallError) answered();
+      else if (e instanceof NoAnswer && e.late && this.provider === p && ++this.silent >= MAX_SILENT) p.ws.terminate();
+      throw e;
+    }
+  }
+
   /** Repeats the last BootNotification when the provider has not seen or not yet accepted it. */
   private async replayBoot() {
     const p = this.provider;
     if (!p?.open || !this.row.last_boot) return this.bootOver();
     try {
-      const a = await p.call('BootNotification', this.row.last_boot, { timeout: config.ocpp.providerTimeoutMs });
+      const a = await this.askProvider('BootNotification', this.row.last_boot);
       if (this.provider === p) this.bootAnswered(a.payload);
     } catch { if (this.provider === p) { this.bootOver(); this.bootTimer = setTimeout(() => void this.replayBoot(), 60_000); } }
   }
@@ -253,7 +276,7 @@ export class Link {
   private async runSync() {
     const send = (action: string, payload: unknown) => {
       if (!this.usable) throw new NoAnswer('Provider not available');
-      return this.provider!.call(action, payload, { timeout: config.ocpp.providerTimeoutMs });
+      return this.askProvider(action, payload);
     };
     if (!this.usable) return;
     for (const { connector_id: n } of await sql`select connector_id from connectors where charger_id = ${this.row.id} and provider_dirty order by connector_id`) {
@@ -331,7 +354,7 @@ export class Link {
   private async forward(id: unknown, action: string, payload: unknown, raw?: string): Promise<Answer> {
     await this.ready();
     if (!this.usable) throw new NoAnswer('Provider not available');
-    return this.provider!.call(action, payload, { timeout: config.ocpp.providerTimeoutMs, raw, id: String(id) });
+    return this.askProvider(action, payload, { raw, id: String(id) });
   }
   /** Forwards a message and relays the provider's answer unchanged; answers `fallback` if there is none. */
   private async relay(peer: Peer, id: unknown, action: string, payload: any, raw: string | undefined, fallback: unknown | null): Promise<Answer | null> {
@@ -368,7 +391,7 @@ export class Link {
   private async fromCharger(peer: Peer, id: unknown, action: string, p: any, raw: string) {
     const now = new Date();
     switch (action) {
-      case 'Heartbeat': await this.relay(peer, id, action, p, raw, { currentTime: now.toISOString() }); return;
+      case 'Heartbeat': await this.relay(peer, id, action, p, raw, { get currentTime() { return new Date().toISOString(); } }); return; // the time when it is sent
       case 'BootNotification': return this.onBoot(peer, id, p, raw);
       case 'StatusNotification': return this.onStatus(peer, id, p, raw, now);
       case 'Authorize': return this.onAuthorize(peer, id, p, raw);
@@ -813,7 +836,7 @@ export class Link {
       if (!this.row.provider_enabled) return { ok: false, message: 'This charger has no provider.' };
       if (!this.usable) return { ok: false, message: 'The provider is not connected.' };
       try {
-        const a = await this.provider!.call('Authorize', { idTag: tag.uid }, { timeout: config.ocpp.providerTimeoutMs });
+        const a = await this.askProvider('Authorize', { idTag: tag.uid });
         const status = a.payload.idTagInfo?.status ?? 'Unknown';
         await this.seen(tag.uid, status);
         if (status !== 'Accepted') return { ok: false, message: `The provider refused this tag (${status}).` };

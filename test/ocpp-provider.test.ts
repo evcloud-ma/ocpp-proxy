@@ -322,3 +322,16 @@ test('a refused boot is remembered across reconnects and restarts', async () => 
   c.close(); await until(() => p.closed); await c.connect(); assert.equal(await c.auth('GOOD'), 'Accepted'); // waits for the boot
   c.close(); await until(() => p.closed); await c.connect(); await c.call('Heartbeat'); await sleep(2300); assert.equal(boots(), n + 3);
 });
+
+test('a provider that is connected but silent counts as down, and is caught up when it answers again', async () => {
+  const { u, p, c } = await setup(), old = { ...p.on }; await c.status(1, 'Available');
+  for (const a of ['Heartbeat', 'Authorize', 'StatusNotification', 'BootNotification', 'StartTransaction']) p.on[a] = () => undefined;
+  const from = Date.now(), time = Date.parse((await c.call('Heartbeat')).payload.currentTime); assert.ok(time - from >= 900, 'the time after the wait');
+  await c.auth('GOOD'); await c.status(1, 'Preparing');
+  await until(async () => (await linkOf(u)).link.provider !== 'connected', 'down'); assert.match((await linkOf(u)).link.providerError, /does not answer/);
+  // Reconnecting alone does not make it healthy: one more unanswered message is enough.
+  await until(() => p.connections >= 2); await c.call('Heartbeat'); const n = p.connections; await until(() => p.connections > n, 'the next attempt', 9000);
+  Object.assign(p.on, old); p.calls = [];
+  await until(async () => (await c.auth('GOOD')) === 'Accepted', 'recovery', 9000);
+  await until(() => states(p).at(-1) === 'Preparing', 'the missed status', 9000);
+});

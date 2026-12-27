@@ -8,7 +8,11 @@ export class CallError extends Error {
   }
 }
 /** The other side did not answer: it was too slow or the connection closed. */
-export class NoAnswer extends Error {}
+export class NoAnswer extends Error {
+  /** True when the message was sent and the time ran out while the connection stayed open. */
+  late: boolean;
+  constructor(message: string, late = false) { super(message); this.late = late; }
+}
 
 export type Kind = 'call' | 'result' | 'error' | 'invalid';
 export interface Answer { payload: any; raw: string }
@@ -84,7 +88,7 @@ export class Peer {
     const p = this.queue.shift();
     if (!p) return;
     this.queued -= p.text.length;
-    const timer = setTimeout(() => this.settle((x) => x.reject(new NoAnswer(`No answer to ${p.action} within ${Math.round(p.timeout / 1000)} s`))), p.timeout);
+    const timer = setTimeout(() => this.settle((x) => x.reject(new NoAnswer(`No answer to ${p.action} within ${Math.round(p.timeout / 1000)} s`, true))), p.timeout);
     this.current = { p, timer };
     this.send('call', p.action, p.id, p.text);
   }
