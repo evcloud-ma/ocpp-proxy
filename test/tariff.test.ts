@@ -68,6 +68,12 @@ test('invalid tariffs are refused', () => {
     { elements: [{ price_components: [c('ENERGY', Number.NaN)] }] }, { elements: [{ price_components: [c('ENERGY', 1)], restrictions: { start_time: '25:00' } }] },
     { elements: [{ price_components: [c('ENERGY', 1)], restrictions: { min_current: 5 } }] }, { elements: [{ price_components: [c('ENERGY', 1), c('ENERGY', 2)] }] }]) assert.throws(() => validateTariff(bad));
 });
+test('malformed times, dates and bounds are refused', () => {
+  const p = { price_components: [c('ENERGY', 1)] };
+  for (const restrictions of [{ start_time: ['12:00'] }, { end_date: ['2026-01-01'] }, { start_date: '2026-13-01' }]) assert.throws(() => validateTariff({ elements: [{ ...p, restrictions }] }), JSON.stringify(restrictions));
+  for (const extra of [{ max_price: { excl_vat: 0 } }, { max_price: 5 }, { min_price: { incl_vat: 5 } }, { min_price: { excl_vat: '5' } }, { min_price: { excl_vat: 6 }, max_price: { excl_vat: 5 } }]) assert.throws(() => t([p], extra), JSON.stringify(extra));
+  assert.ok(t([p], { min_price: { excl_vat: 0 }, max_price: null }));
+});
 test('timeline: status changes decide what is idle', () => {
   const at = (h: number) => new Date(T0 + h * H);
   const p = timeline({ started_at: at(0), meter_start: 1000 }, [{ ts: at(0), wh: null, status: 'Charging' }, { ts: at(1), wh: 6000, status: null }, { ts: at(2), wh: null, status: 'SuspendedEV' }, { ts: at(3), wh: 11000, status: null }], at(4), 11000);

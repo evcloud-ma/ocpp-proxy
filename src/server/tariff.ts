@@ -44,8 +44,8 @@ export function validateTariff(input: any): Tariff {
     const restrictions: any = {};
     for (const [k, v] of Object.entries<any>(e.restrictions ?? {})) {
       if (v == null || v === '' || (Array.isArray(v) && !v.length)) continue;
-      if (k === 'start_time' || k === 'end_time') restrictions[k] = HHMM.test(v) ? v : fail('Times use the HH:MM format');
-      else if (k === 'start_date' || k === 'end_date') restrictions[k] = YMD.test(v) ? v : fail('Dates use the YYYY-MM-DD format');
+      if (k === 'start_time' || k === 'end_time') restrictions[k] = typeof v === 'string' && HHMM.test(v) ? v : fail('Times use the HH:MM format');
+      else if (k === 'start_date' || k === 'end_date') restrictions[k] = typeof v === 'string' && YMD.test(v) && !Number.isNaN(Date.parse(v)) ? v : fail('Dates use the YYYY-MM-DD format');
       else if (['min_kwh', 'max_kwh', 'min_power', 'max_power', 'min_duration', 'max_duration'].includes(k)) restrictions[k] = num(v, k, 1e9);
       else if (k === 'day_of_week') restrictions[k] = Array.isArray(v) && v.every((d: any) => DAYS.includes(d)) ? v : fail('Unknown day of the week');
       else fail(`The restriction ${k} is not supported`);
@@ -54,11 +54,14 @@ export function validateTariff(input: any): Tariff {
   });
   const out: Tariff = { currency: 'EUR', elements };
   for (const k of ['min_price', 'max_price'] as const) {
-    if (input[k]?.excl_vat != null) {
+    if (input[k] != null) {
+      if (typeof input[k] !== 'object' || input[k].excl_vat == null) fail('A minimum or maximum price needs an amount without VAT');
       out[k] = { excl_vat: num(input[k].excl_vat, 'Minimum and maximum price') };
       if (input[k].incl_vat != null) out[k]!.incl_vat = num(input[k].incl_vat, 'Minimum and maximum price');
     }
   }
+  if (out.max_price && !out.max_price.excl_vat) fail('A maximum price of 0 would make every session free. Leave it empty for no maximum');
+  if (out.min_price && out.max_price && out.min_price.excl_vat > out.max_price.excl_vat) fail('The minimum price is above the maximum');
   return out;
 }
 
