@@ -68,12 +68,13 @@ test('two-factor authentication and recovery codes', async () => {
   const { secret, qr } = await u.ok('POST', '/api/me/totp/setup'); assert.match(qr, /^data:image/);
   assert.equal((await u.req('POST', '/api/me/totp/enable', { password: 'correct horse', code: '000000' })).status, 400);
   assert.equal((await login(new Client(app))).body.ok, true); // not on until confirmed
-  const { recovery } = await u.ok('POST', '/api/me/totp/enable', { password: 'correct horse', code: code(secret, -1) }); assert.equal(recovery.length, 10);
+  const first = code(secret), second = code(secret, 1); // calculated once: both stay valid when a new period of 30 seconds begins
+  const { recovery } = await u.ok('POST', '/api/me/totp/enable', { password: 'correct horse', code: first }); assert.equal(recovery.length, 10);
   const c = new Client(app);
   assert.deepEqual((await login(c)).body, { totp: true }); assert.equal(c.cookie, '');
-  assert.equal((await login(c, { code: code(secret, -1) })).status, 401); // already used
-  assert.equal((await login(c, { code: code(secret) })).status, 200);
-  assert.equal((await login(new Client(app), { code: code(secret) })).status, 401);
+  assert.equal((await login(c, { code: first })).status, 401); // already used
+  assert.equal((await login(c, { code: second })).status, 200);
+  assert.equal((await login(new Client(app), { code: second })).status, 401);
   assert.equal((await login(new Client(app), { code: recovery[0].toUpperCase() })).status, 200);
   assert.equal((await login(new Client(app), { code: recovery[0] })).status, 401);
   assert.equal((await u.ok('GET', '/api/me')).recoveryLeft, 9);
