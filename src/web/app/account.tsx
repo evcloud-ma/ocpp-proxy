@@ -41,9 +41,9 @@ function Keys({ keys: { data, error, reload } }: { keys: { data: Any[] | null; e
         <h3>How to use a key</h3>
         <p>Send it with every request, in the <code>Authorization</code> header:</p>
         <pre class="cmd">{`curl ${url}/overview \\\n  -H "Authorization: Bearer YOUR_KEY"`}</pre>
-        <p>That lists your chargers, connectors and running sessions with their numbers. To change something, send JSON. This limits connector 1 of charger 3 to 10 A:</p>
-        <pre class="cmd">{`curl -X POST ${url}/chargers/3/connectors/1/limits \\\n  -H "Authorization: Bearer YOUR_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"limit_a": 10}'`}</pre>
-        <p>Use <code>{'{"paused": true}'}</code> or <code>{'{"paused": false}'}</code> there to pause and resume.</p>
+        <p>That lists your chargers, connectors and running sessions with their numbers. To change something, send JSON. This limits connector 1 of charger 3 to 10 A on one phase:</p>
+        <pre class="cmd">{`curl -X POST ${url}/chargers/3/connectors/1/limits \\\n  -H "Authorization: Bearer YOUR_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"limit_a": 10, "phases": 1}'`}</pre>
+        <p>Use <code>{'{"paused": true}'}</code> or <code>{'{"paused": false}'}</code> there to pause and resume. The charger gets the current and the phases together, so send both: if one is missing, the app uses what the charger reports, or refuses the request when it does not say.</p>
         <h3>Find the other calls</h3>
         <p>This app uses the same API. Open your browser’s developer tools, go to the Network tab, do what you need in the app, and look at the request. Copy its address, method and body, but send your key instead of the cookie.</p>
         <ul>

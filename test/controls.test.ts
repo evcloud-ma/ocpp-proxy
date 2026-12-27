@@ -81,15 +81,16 @@ const offer = (c: Charger, tx: number, offered: number, amps: number[] = [0, 0, 
 test('limits and phases live in the charger: the app passes them on and shows what is reported', async () => {
   const { u, c, get, known, limits, profiles } = await setup((c) => { c.on.GetConfiguration = listing({ ChargeProfileMaxStackLevel: ['4', true] }); });
   await known();
-  assert.equal((await limits({ limit_a: 10 })).status, 200);
+  assert.match((await limits({ limit_a: 10 })).body.error, /Choose the phases/); assert.match((await limits({ phases: 1 })).body.error, /Choose the charging current/); assert.equal(profiles().length, 0); // never a guess
+  assert.deepEqual((await limits({ limit_a: 10, phases: 1 })).body, { ok: true, limit_a: 10, phases: 1 });
   const [d] = profiles(); assert.equal(profiles().length, 1);
-  assert.deepEqual([d.chargingProfilePurpose, d.stackLevel, d.transactionId, d.chargingSchedule.chargingRateUnit, d.chargingSchedule.chargingSchedulePeriod], ['TxDefaultProfile', 4, undefined, 'A', [{ startPeriod: 0, limit: 10 }]]);
+  assert.deepEqual([d.chargingProfilePurpose, d.stackLevel, d.transactionId, d.chargingSchedule.chargingRateUnit, d.chargingSchedule.chargingSchedulePeriod], ['TxDefaultProfile', 4, undefined, 'A', [{ startPeriod: 0, limit: 10, numberPhases: 1 }]]);
   assert.ok(!('limits' in (await get()).connectors[0]));
   const tx = (await c.start('AABB')).payload.transactionId, now = async () => (await u.overview()).active[0];
   await offer(c, tx, 11, [10.5, 0, 0]); assert.deepEqual([(await now()).offered_a, (await now()).currents], [11, [10.5, 0, 0]]);
-  // A new limit keeps the phases in use, but only for this session. New readings are asked for right away.
+  // A new limit keeps the phases in use. New readings are asked for right away.
   const asked = () => c.of('TriggerMessage').filter((x) => x.payload.requestedMessage === 'MeterValues').length, before = asked();
-  await limits({ limit_a: 8 }); assert.deepEqual(profiles().slice(-2).map((p) => [p.chargingProfilePurpose, p.transactionId, period(p)]), [['TxDefaultProfile', undefined, { startPeriod: 0, limit: 8 }], ['TxProfile', tx, { startPeriod: 0, limit: 8, numberPhases: 1 }]]);
+  await limits({ limit_a: 8 }); assert.deepEqual(profiles().slice(-2).map((p) => [p.chargingProfilePurpose, p.transactionId, period(p)]), [['TxDefaultProfile', undefined, { startPeriod: 0, limit: 8, numberPhases: 1 }], ['TxProfile', tx, { startPeriod: 0, limit: 8, numberPhases: 1 }]]);
   assert.equal((await now()).offered_a, 11); await until(() => asked() > before, 'the request for readings'); // still what the charger said last
   // New phases keep the current that the charger offers.
   await limits({ phases: 3 }); assert.deepEqual(period(profiles().at(-1)), { startPeriod: 0, limit: 11, numberPhases: 3 });
@@ -102,7 +103,7 @@ test('limits and phases live in the charger: the app passes them on and shows wh
 test('pausing and resuming', async () => {
   const { c, known, limits, profiles } = await setup(); await known();
   assert.equal((await limits({ paused: true })).status, 409); assert.equal((await limits({ paused: false })).status, 409); // no session
-  await c.start('AABB'); await limits({ limit_a: 16 }); await limits({ paused: true }); await c.status(1, 'SuspendedEVSE');
+  await offer(c, (await c.start('AABB')).payload.transactionId, 16, [15, 15, 15]); await limits({ limit_a: 16 }); await limits({ paused: true }); await c.status(1, 'SuspendedEVSE');
   assert.deepEqual([profiles().at(-1).chargingProfilePurpose, period(profiles().at(-1)).limit], ['TxProfile', 0]);
   // A new limit during a pause does not end the pause.
   await limits({ limit_a: 12 }); assert.deepEqual([profiles().at(-1).chargingProfilePurpose, period(profiles().at(-1)).limit], ['TxDefaultProfile', 12]);
@@ -126,10 +127,10 @@ test('limits adapt to the charger: watts, relative profiles, refusal and no supp
   const w = await setup((c) => { c.on.GetConfiguration = listing({ ChargingScheduleAllowedChargingRateUnit: ['Power', true] }); c.on.SetChargingProfile = (p) => ({ status: p.csChargingProfiles.chargingProfileKind === 'Relative' ? 'Accepted' : 'Rejected' }); });
   await w.known(); assert.equal((await w.limits({ limit_a: 10, phases: 1 })).status, 200);
   const last = w.profiles().at(-1); assert.deepEqual([last.chargingProfileKind, last.chargingSchedule.chargingRateUnit, last.chargingSchedule.chargingSchedulePeriod[0].limit, last.chargingSchedule.startSchedule], ['Relative', 'W', 2300, undefined]);
-  w.c.on.SetChargingProfile = () => ({ status: 'Rejected' }); const no = await w.limits({ limit_a: 6 });
+  w.c.on.SetChargingProfile = () => ({ status: 'Rejected' }); const no = await w.limits({ limit_a: 6, phases: 3 });
   assert.equal(no.status, 409);
   const x = await setup((c) => { c.on.SetChargingProfile = NO(); }); await x.known();
-  assert.match((await x.limits({ limit_a: 6 })).body.error, /does not support/); assert.equal((await x.get()).config.supports.SetChargingProfile, false);
+  assert.match((await x.limits({ limit_a: 6 })).body.error, /Choose the phases/); assert.match((await x.limits({ limit_a: 6, phases: 1 })).body.error, /does not support/); assert.equal((await x.get()).config.supports.SetChargingProfile, false);
 });
 
 test('reading a card: refused once, shown in the app, and unknown to the provider', async () => {
@@ -151,4 +152,16 @@ test('reading a card: refused once, shown in the app, and unknown to the provide
 test('another account cannot use any of these controls', async () => {
   const { id, known } = await setup(); await known(); const other = await app.user();
   for (const [path, b] of [['discover', {}], ['config', { key: 'A', value: '1' }], ['connectors/1/limits', { limit_a: 6 }], ['read-tag', {}]] as const) assert.equal((await other.req('POST', `/api/chargers/${id}/${path}`, b)).status, 404, path);
+});
+
+test('what the charger does not say about current and phases is asked, never assumed', async () => {
+  const { u, c, known, limits, profiles } = await setup((c) => { c.on.GetConfiguration = listing({ ChargingScheduleAllowedChargingRateUnit: ['Power', true] }); }); await known();
+  const tx = (await c.start('AABB')).payload.transactionId;
+  await c.call('MeterValues', { connectorId: 1, transactionId: tx, meterValue: [{ timestamp: new Date().toISOString(), sampledValue: [{ value: '9', measurand: 'Current.Import', unit: 'A' }] }] }); // which phase?
+  assert.equal((await limits({ limit_a: 10 })).status, 409); assert.equal((await limits({ phases: 1 })).status, 409); assert.equal(profiles().length, 0);
+  await offer(c, tx, 16, [15, 0, 0]); await offer(c, tx, 0); // later on hold: the last known values still tell
+  await limits({ limit_a: 10 }); assert.deepEqual(profiles().map(period), [{ startPeriod: 0, limit: 2300, numberPhases: 1 }, { startPeriod: 0, limit: 2300, numberPhases: 1 }]);
+  assert.deepEqual((await limits({ phases: 3 })).body, { ok: true, limit_a: 16, phases: 3 }); assert.equal(period(profiles().at(-1)).limit, 11_040); assert.ok(u);
+  const fixed = await setup((c) => { c.on.GetConfiguration = listing({ ConnectorSwitch3to1PhaseSupported: ['false', true] }); }); await fixed.known();
+  assert.deepEqual((await fixed.limits({ limit_a: 10 })).body, { ok: true, limit_a: 10 }); assert.deepEqual(period(fixed.profiles()[0]), { startPeriod: 0, limit: 10 });
 });

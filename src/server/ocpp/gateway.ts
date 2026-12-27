@@ -795,25 +795,30 @@ export class Link {
    * A lasting limit is a TxDefaultProfile. The running session also gets a TxProfile, because some chargers
    * only look at the default when a session starts. A pause is only ever part of the session's own profile, which ends with it.
    */
-  setLimits(connector: number, change: { limit_a?: number | null; phases?: 1 | 3; paused?: true }): Promise<string | null> {
+  setLimits(connector: number, change: { limit_a?: number | null; phases?: 1 | 3; paused?: true }): Promise<{ refused: string | null; limit_a?: number; phases?: number }> {
     return this.oneByOne(async () => {
       const [k] = await sql`select status from connectors where charger_id = ${this.row.id} and connector_id = ${connector}`;
-      if (!k) return 'The charger has not reported this connector yet.';
+      if (!k) return { refused: 'The charger has not reported this connector yet.' };
       const s = await this.activeOn(connector), results: string[] = [];
       if (change.paused) {
-        if (!s) return 'No session is running on this connector.';
+        if (!s) return { refused: 'No session is running on this connector.' };
         results.push(await this.setProfile(connector, 'TxProfile', 0, s));
       } else if (change.limit_a === null) {
         await this.clearProfile(connector, 'TxProfile'); await this.clearProfile(connector, 'TxDefaultProfile');
       } else {
         // One profile carries both values, so the one that is not being changed is taken from what the charger reports.
-        const offered = s?.offered_a && s.offered_a >= 6 ? Math.round(s.offered_a) : 32, amps = change.limit_a ?? offered, used = this.phasesInUse(s);
-        results.push(await this.setProfile(connector, 'TxDefaultProfile', amps, s, change.phases));
+        // When it does not say, only a person knows: a guess could give a cable more than it can take.
+        const amps = change.limit_a ?? await this.ampsOffered(s), phases = change.phases ?? await this.phasesUsed(s);
+        if (!amps) return { refused: 'Choose the charging current together with the phases. The charger does not report the current it offers now.' };
+        if (!phases && (this.watts || !/^false$/i.test(this.setting('ConnectorSwitch3to1PhaseSupported') ?? ''))) return { refused: 'Choose the phases together with the charging current. The charger does not report which ones are in use now.' };
+        results.push(await this.setProfile(connector, 'TxDefaultProfile', amps, s, phases));
         // A session that is on hold stays on hold: the limit counts from the moment it resumes.
-        if (s && k.status !== 'SuspendedEVSE') results.push(await this.setProfile(connector, 'TxProfile', amps, s, change.phases ?? used));
+        if (s && k.status !== 'SuspendedEVSE') results.push(await this.setProfile(connector, 'TxProfile', amps, s, phases));
+        this.reportSoon(connector, s);
+        return { refused: this.refusal(results), limit_a: amps, ...(phases ? { phases } : {}) };
       }
       this.reportSoon(connector, s);
-      return this.refusal(results);
+      return { refused: this.refusal(results) };
     });
   }
   /** Resumes a session on hold. `released` tells whether the charger really let go. */
@@ -823,14 +828,27 @@ export class Link {
     // Lifting the session's own profile brings back the lasting limit that the charger keeps.
     if (await this.oneByOne(() => this.clearProfile(connector, 'TxProfile')) && await this.released(connector)) { this.reportSoon(connector, s); return { refused: null, released: true }; }
     // The charger paused by itself: ask outright for the current it last offered in this session.
-    const [last] = await sql`select offered_a from samples where session_id = ${s.id} and offered_a >= 6 order by ts desc limit 1`;
-    const refused = this.refusal([await this.oneByOne(() => this.setProfile(connector, 'TxProfile', last ? Math.round(last.offered_a) : 6, s, this.phasesInUse(s)))]);
+    const refused = this.refusal([await this.oneByOne(async () => this.setProfile(connector, 'TxProfile', await this.ampsOffered(s) ?? 6, s, await this.phasesUsed(s)))]);
     const released = !refused && await this.released(connector);
     this.reportSoon(connector, s);
     return { refused, released };
   }
-  /** The number of phases that carry current now, as reported by the charger. */
-  private phasesInUse(s: Session | null) { return s?.currents?.filter((a) => a != null && a > 0.5).length || undefined; }
+  /** The current that the charger offers now, or last offered in this session. Rounded down, never up. */
+  private async ampsOffered(s: Session | null): Promise<number | undefined> {
+    if (!s) return undefined;
+    const [last] = s.offered_a && s.offered_a >= 6 ? [s] : await sql`select offered_a from samples where session_id = ${s.id} and offered_a >= 6 order by ts desc limit 1`;
+    return last ? Math.floor(last.offered_a + 0.05) : undefined;
+  }
+  /** One phase or three, by where current flows now or last flowed in this session. A single value without a phase says nothing. */
+  private async phasesUsed(s: Session | null): Promise<1 | 3 | undefined> {
+    const count = (v: Session['currents']) => (v && v.filter((a) => a != null).length > 1 ? v.filter((a) => a != null && a > 0.5).length : 0);
+    if (!s) return undefined;
+    let n = count(s.currents);
+    if (!n) for (const { currents } of await sql`select currents from samples where session_id = ${s.id} and currents is not null order by ts desc limit 500`) if ((n = count(currents))) break;
+    return n ? (n === 1 ? 1 : 3) : undefined;
+  }
+  /** Whether this charger only takes limits in watts. */
+  private get watts() { const units = this.setting('ChargingScheduleAllowedChargingRateUnit') ?? ''; return /power|\bw\b/i.test(units) && !/current|\ba\b/i.test(units); }
   /** Asks for fresh readings once a change has taken effect, so that the pages show the charger's own values. */
   private reportSoon(connector: number, s: Session | null) {
     if (s && this.row.config?.supports.TriggerMessage !== false) setTimeout(() => { if (this.online) this.command('TriggerMessage', { requestedMessage: 'MeterValues', connectorId: connector }).catch(() => {}); }, config.ocpp.reportMs);
@@ -851,7 +869,7 @@ export class Link {
   }
   private profileId(connector: number, purpose: Purpose) { return (purpose === 'TxDefaultProfile' ? 7_000_001 : 7_000_002) + connector * 10; }
   private async setProfile(connector: number, purpose: Purpose, amps: number, s: Session | null, phases?: number): Promise<string> {
-    const units = this.setting('ChargingScheduleAllowedChargingRateUnit') ?? '', watts = /power|\bw\b/i.test(units) && !/current|\ba\b/i.test(units);
+    const watts = this.watts;
     let status = 'NotSupported';
     for (const kind of ['Absolute', 'Relative']) {
       const profile = {

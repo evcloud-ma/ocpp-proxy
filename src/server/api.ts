@@ -157,9 +157,9 @@ export function apiRoutes(app: FastifyInstance) {
       return { ok: true, released };
     }
     if (!Object.keys(change).length) bad('Nothing to change.');
-    const refused = await answered(l.setLimits(n, change));
+    const { refused, ...done } = await answered(l.setLimits(n, change));
     if (refused) throw new Failure(409, refused);
-    return { ok: true };
+    return { ok: true, ...done };
   });
   app.post<Req>('/api/chargers/:id/read-tag', async (req) => {
     const c = await charger(req.user.id, req.params.id), l = live(c.id), seconds = req.body?.cancel === true ? 0 : 60;

@@ -7,9 +7,9 @@ const value = (c: Any, key: string): string | undefined => c.config?.keys.find((
 export function abilities(c: Any) {
   const s: Record<string, boolean | undefined> = c.config?.supports ?? {}, profiles = value(c, 'SupportedFeatureProfiles');
   const hinted = /smart ?charging/i.test(profiles ?? '') || s.GetCompositeSchedule === true || Boolean(c.config?.keys.some((k: Any) => /^(ChargeProfileMaxStackLevel|ChargingSchedule\w+|MaxChargingProfilesInstalled)$/.test(k.key)));
-  const phases = value(c, 'ConnectorSwitch3to1PhaseSupported');
+  const phases = value(c, 'ConnectorSwitch3to1PhaseSupported'), units = value(c, 'ChargingScheduleAllowedChargingRateUnit') ?? '', watts = /power|\bw\b/i.test(units) && !/current|\ba\b/i.test(units);
   return {
-    known: Boolean(c.config), limits: s.SetChargingProfile ?? hinted, phases: phases === undefined ? undefined : /^true$/i.test(phases),
+    known: Boolean(c.config), limits: s.SetChargingProfile ?? hinted, phases: phases === undefined ? undefined : /^true$/i.test(phases), watts,
     availability: s.ChangeAvailability !== false, unlock: s.UnlockConnector !== false, reset: s.Reset !== false, refresh: s.TriggerMessage !== false, configure: s.ChangeConfiguration !== false,
   };
 }
@@ -32,7 +32,7 @@ const LOWEST = 6, HIGHEST = 80; // the server accepts the same range
  * A slider with a number next to it. Both show the current that the charger reports; nothing is remembered here.
  * A new value is sent once it has settled, and stays on screen until the charger reports again.
  */
-function Amps({ offered, stamp, running, onSet }: { offered: number | null; stamp: number; running: boolean; onSet: (a: number | null) => Promise<unknown> }) {
+function Amps({ offered, waiting, stamp, running, onSet }: { offered: number | null; waiting?: number; stamp: number; running: boolean; onSet: (a: number | null) => Promise<unknown> }) {
   const [draft, setDraft] = useState<number | null>(null), [typed, setTyped] = useState<string | null>(null), timer = useRef<number | undefined>(undefined), turn = useRef(0), sent = useRef(0);
   const drop = () => { sent.current = 0; setDraft(null); };
   // A report that was already on its way when the value was sent does not count.
@@ -48,7 +48,7 @@ function Amps({ offered, stamp, running, onSet }: { offered: number | null; stam
     const a = Number(text); if (!Number.isInteger(a) || a < LOWEST || a > HIGHEST) return toast(`Enter a whole number from ${LOWEST} to ${HIGHEST}.`);
     settle(a);
   };
-  const shown = draft ?? (offered === null ? null : Math.round(offered)), top = [32, 40, 63, HIGHEST].find((m) => m >= (shown ?? 0)) ?? HIGHEST;
+  const shown = draft ?? waiting ?? (offered === null ? null : Math.round(offered)), top = [32, 40, 63, HIGHEST].find((m) => m >= (shown ?? 0)) ?? HIGHEST;
   return (
     <div class="choice" role="group" aria-label="Charging current"><span class="small">Charging current</span>
       <div class="amps">
@@ -63,15 +63,27 @@ function Amps({ offered, stamp, running, onSet }: { offered: number | null; stam
 
 function Controls({ c, k, s }: { c: Any; k: Any; s?: Any }) {
   const can = abilities(c), n = k.connector_id, held = k.status === 'SuspendedEVSE' || s?.offered_a === 0, out = k.status === 'Unavailable';
-  const used = s?.currents?.filter((a: number | null) => a != null && a > 0.5).length;
+  const flows: number[] = (s?.currents ?? []).filter((a: number | null) => a != null), used = flows.length > 1 ? flows.filter((a) => a > 0.5).length : 0;
+  // The charger gets both values at once. What neither it nor the owner said yet has to be chosen first, so the other one waits.
+  const [wanted, setWanted] = useState<{ limit_a?: number; phases?: number }>({}), choosePhases = can.phases !== false || can.watts;
+  // Until the charger reports again, what it just accepted is newer than its last report.
+  const accepted = useRef<Any | null>(null), stamp = s?.sample_count ?? 0;
+  useEffect(() => { setWanted({}); accepted.current = null; }, [s?.id]);
+  const limit = async (pick: typeof wanted) => {
+    const next = { ...wanted, ...pick }, offered = s?.offered_a ?? 0, last = accepted.current, recent = last && last.stamp === stamp ? last.change : {};
+    const change: typeof wanted = { ...(offered >= LOWEST ? { limit_a: Math.floor(offered + 0.05) } : {}), ...(used ? { phases: used === 1 ? 1 : 3 } : {}), ...recent, ...next };
+    if (!s && (change.limit_a === undefined || (choosePhases && change.phases === undefined))) { setWanted(next); return toast(change.phases === undefined ? 'Now choose the phases.' : 'Now choose the charging current.'); }
+    try { const r = await api('POST', `/chargers/${c.id}/connectors/${n}/limits`, change); setWanted({}); accepted.current = { stamp, change: { limit_a: r.limit_a, ...(r.phases ? { phases: r.phases } : {}) } }; toast(`The charger accepted a limit of ${r.limit_a} A${r.phases ? ` on ${r.phases === 1 ? 'one phase' : 'three phases'}` : ''}.`); }
+    catch (e) { setWanted(change.limit_a === undefined || change.phases === undefined ? next : {}); throw e; }
+  };
   const set = async (change: Any, done: string) => { await api('POST', `/chargers/${c.id}/connectors/${n}/limits`, change); toast(done); };
   if (!c.link.online) return <p class="muted small">The controls come back when the charger is online.</p>;
   return (
     <div class="controls">
       {!can.known && <p class="muted small">The app has not explored this charger yet. More controls may appear after that.</p>}
-      {can.limits && <Amps offered={s?.offered_a ?? null} stamp={s?.sample_count ?? 0} running={Boolean(s)} onSet={(v) => set({ limit_a: v }, v ? `The charger accepted a limit of ${v} A.` : 'Limits removed. The charger decides.')} />}
-      {can.limits && can.phases !== false && <Choice label="Phases" current={used ? (used === 1 ? 1 : 3) : null} options={[[1, '1 phase'], [3, '3 phases']]} hint={`${used ? 'Marked: what the car draws on right now, as reported by the charger.' : 'The charger reports the phases while the car draws current.'}${can.phases ? '' : ' It does not say whether it can switch, so check the result.'}`}
-        onPick={(v) => set({ phases: v }, 'The charger accepted the change of phases.')} />}
+      {can.limits && <Amps offered={s?.offered_a ?? null} waiting={wanted.limit_a} stamp={s?.sample_count ?? 0} running={Boolean(s)} onSet={(v) => { if (v) return limit({ limit_a: v }); setWanted({}); accepted.current = null; return set({ limit_a: null }, 'Limits removed. The charger decides.'); }} />}
+      {can.limits && choosePhases && <Choice label="Phases" current={wanted.phases ? wanted.phases : used ? (used === 1 ? 1 : 3) : null} options={[[1, '1 phase'], [3, '3 phases']]} hint={wanted.limit_a && !wanted.phases ? `Choose the phases to send the limit of ${wanted.limit_a} A.` : wanted.phases && !wanted.limit_a ? 'Choose the charging current to send this to the charger.' : `${used ? 'Marked: what the car draws on right now, as reported by the charger.' : 'The charger reports the phases while the car draws current.'}${can.phases ? '' : ' It does not say whether it can switch, so check the result.'}`}
+        onPick={(v) => limit({ phases: v })} />}
       <div class="row">
         {can.limits && s && (held ? <Button key="resume" onClick={async () => { const { released } = await api('POST', `/chargers/${c.id}/connectors/${n}/limits`, { paused: false }); toast(released ? 'The charger allows charging again.' : 'The charger accepted this but still holds charging back. One of its own settings or schedules may be the reason.'); }}>Resume charging</Button>
           : <Button key="pause" onClick={() => set({ paused: true }, 'The charger accepted the pause.')}>Pause charging</Button>)}
