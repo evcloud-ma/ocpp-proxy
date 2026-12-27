@@ -193,3 +193,14 @@ test('a change that the charger took only in part, or not at all, is told', asyn
   c.on.ClearChargingProfile = NO(); assert.match((await limits({ limit_a: null })).body.error, /did not confirm/);
   const n = profiles().length; for (const b of [{ paused: false, limit_a: 10 }, { paused: true, phases: 1 }, { paused: 'yes' }, { limit_a: null, phases: 1 }]) assert.equal((await limits(b)).status, 400); assert.equal(profiles().length, n);
 });
+
+test('an exploration that fails keeps what is known, and one refusal does not hide a command', async () => {
+  const keys: Keys = { ChargingScheduleAllowedChargingRateUnit: ['Power', true], ChargeProfileMaxStackLevel: ['3', true] };
+  const { u, id, c, get, known, limits } = await setup((c) => { c.on.GetConfiguration = listing(keys); }), again = () => u.req('POST', `/api/chargers/${id}/discover`); await known();
+  c.on.GetConfiguration = NO('InternalError'); assert.equal((await again()).status, 200); assert.equal((await get()).config.keys.length, 2);
+  c.on.GetConfiguration = () => undefined; const before = (await get()).config; assert.equal((await again()).status, 504); assert.deepEqual((await get()).config, before);
+  c.on.GetConfiguration = listing(keys); await c.start('AABB');
+  c.on.SetChargingProfile = (p) => ({ status: p.csChargingProfiles.chargingProfilePurpose === 'TxDefaultProfile' ? 'Accepted' : 'NotSupported' });
+  assert.equal((await limits({ limit_a: 10, phases: 3 })).status, 200); assert.equal((await get()).config.supports.SetChargingProfile, true);
+  c.on.SetChargingProfile = () => ({ status: 'NotSupported' }); await limits({ limit_a: 10, phases: 3 }); await again(); assert.equal((await get()).config.supports.SetChargingProfile, true);
+});

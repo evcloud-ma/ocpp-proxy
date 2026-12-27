@@ -9,7 +9,7 @@ export function abilities(c: Any) {
   const hinted = /smart ?charging/i.test(profiles ?? '') || s.GetCompositeSchedule === true || Boolean(c.config?.keys.some((k: Any) => /^(ChargeProfileMaxStackLevel|ChargingSchedule\w+|MaxChargingProfilesInstalled)$/.test(k.key)));
   const phases = value(c, 'ConnectorSwitch3to1PhaseSupported'), units = value(c, 'ChargingScheduleAllowedChargingRateUnit') ?? '', watts = /power|\bw\b/i.test(units) && !/current|\ba\b/i.test(units);
   return {
-    known: Boolean(c.config), limits: s.SetChargingProfile ?? hinted, phases: phases === undefined ? undefined : /^true$/i.test(phases), watts,
+    known: Boolean(c.config), limits: s.SetChargingProfile ?? hinted, unlimit: s.ClearChargingProfile === true, phases: phases === undefined ? undefined : /^true$/i.test(phases), watts,
     availability: s.ChangeAvailability !== false, unlock: s.UnlockConnector !== false, reset: s.Reset !== false, refresh: s.TriggerMessage !== false, configure: s.ChangeConfiguration !== false,
   };
 }
@@ -85,7 +85,8 @@ function Controls({ c, k, s }: { c: Any; k: Any; s?: Any }) {
       {can.limits && choosePhases && <Choice label="Phases" current={wanted.phases ? wanted.phases : used ? (used === 1 ? 1 : 3) : null} options={[[1, '1 phase'], [3, '3 phases']]} hint={wanted.limit_a && !wanted.phases ? `Choose the phases to send the limit of ${wanted.limit_a} A.` : wanted.phases && !wanted.limit_a ? 'Choose the charging current to send this to the charger.' : `${used ? 'Marked: what the car draws on right now, as reported by the charger.' : 'The charger reports the phases while the car draws current.'}${can.phases ? '' : ' It does not say whether it can switch, so check the result.'}`}
         onPick={(v) => limit({ phases: v })} />}
       <div class="row">
-        {can.limits && s && (held ? <Button key="resume" onClick={async () => { const { released, limit_a } = await api('POST', `/chargers/${c.id}/connectors/${n}/limits`, { paused: false }); toast(released ? `The charger allows charging again${limit_a ? `, with a limit of ${limit_a} A for this session` : ''}.` : 'The charger accepted this but still holds charging back. One of its own settings or schedules may be the reason.'); }}>Resume charging</Button>
+        {!can.limits && can.unlimit && <Button onClick={() => set({ limit_a: null }, 'Limits removed. The charger decides.')}>Remove limits</Button>}
+        {(can.limits || (can.unlimit && held)) && s && (held ? <Button key="resume" onClick={async () => { const { released, limit_a } = await api('POST', `/chargers/${c.id}/connectors/${n}/limits`, { paused: false }); toast(released ? `The charger allows charging again${limit_a ? `, with a limit of ${limit_a} A for this session` : ''}.` : 'The charger accepted this but still holds charging back. One of its own settings or schedules may be the reason.'); }}>Resume charging</Button>
           : <Button key="pause" onClick={() => set({ paused: true }, 'The charger accepted the pause.')}>Pause charging</Button>)}
         {can.unlock && <Button onClick={async () => { if (!s || confirm('Unlocking the cable ends the running session on most chargers. Continue?')) await send(c, 'UnlockConnector', { connectorId: n }, 'Cable unlocked.'); }}>Unlock cable</Button>}
         {can.availability && <Button onClick={() => send(c, 'ChangeAvailability', { connectorId: n, type: out ? 'Operative' : 'Inoperative' }, out ? 'Back in service.' : 'Taken out of service.')}>{out ? 'Put back in service' : 'Take out of service'}</Button>}

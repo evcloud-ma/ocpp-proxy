@@ -53,6 +53,13 @@ const MAX_WAIT = 3600_000;
 /** The messages of one session stay in order. Those of others do not wait for them. */
 const FIRST = sql`not exists (select 1 from provider_queue b where b.session_id = provider_queue.session_id and b.id < provider_queue.id)`;
 
+/** Whether an answer shows that the charger knows a command. Null when it says nothing about that. */
+function verdict(action: string, outcome: any): boolean | null {
+  if (outcome instanceof CallError) return /^Not(Implemented|Supported)$/.test(outcome.code) ? false : null;
+  if (outcome instanceof Error) return null;
+  return !(outcome?.status === 'NotSupported' && /^(SetChargingProfile|UnlockConnector|SendLocalList)$/.test(action));
+}
+
 /** A charger and its provider connection. Lives as long as the process, across reconnects. */
 export class Link {
   row: ChargerRow;
@@ -682,9 +689,9 @@ export class Link {
       const a = await peer.call(action, p, { timeout: config.ocpp.chargerTimeoutMs, id: String(id), raw: forwardRaw });
       if (pending && a.payload.status !== 'Accepted') this.pendingStarts = this.pendingStarts.filter((x) => x !== pending);
       provider.relay(id, 'result', a.raw);
-      this.learn(action, a.payload);
+      this.learn(action, p, a.payload);
     } catch (e) {
-      this.learn(action, e);
+      this.learn(action, p, e);
       if (e instanceof CallError) provider.relay(id, 'error', e.raw);
       else if (e instanceof NoAnswer) provider.error(id, 'InternalError', 'The charger did not answer');
       else throw e;
@@ -697,10 +704,10 @@ export class Link {
     if (!this.peer?.open) throw new NoAnswer('The charger is offline');
     try {
       const { payload: answer } = await this.peer.call(action, payload, { timeout: config.ocpp.chargerTimeoutMs });
-      this.learn(action, answer);
+      this.learn(action, payload, answer);
       if (action === 'ChangeConfiguration' && /^(Accepted|RebootRequired)$/.test(String(answer.status))) await this.newLogin(payload as any);
       return answer;
-    } catch (e) { this.learn(action, e); throw e; }
+    } catch (e) { this.learn(action, payload, e); throw e; }
   }
 
   /** The owner gave the charger another password. It uses it from its next connection on, so it has to be known here too. */
@@ -747,11 +754,13 @@ export class Link {
   /** Explores the charger with requests that change nothing. Nothing here depends on its brand or model. */
   discover() { return this.oneByOne(() => this.explore()); }
   private async explore() {
-    const peer = this.peer;
-    this.supports = {};
-    let keys: ChargerConfig['keys'] = [];
-    const ask = async (action: string, payload: unknown) => { try { return await this.command(action, payload); } catch (e) { if (!(e instanceof CallError)) throw e; return null; } };
-    keys = this.readKeys(await ask('GetConfiguration', {}));
+    // Collected apart, so that an exploration that fails halfway changes nothing of what is known.
+    const peer = this.peer, old = this.row.config, found: Record<string, boolean> = {};
+    const ask = async (action: string, payload: unknown) => {
+      try { const a = await this.command(action, payload); found[action] = true; return a; }
+      catch (e) { if (!(e instanceof CallError)) throw e; const yes = verdict(action, e); if (yes !== null) found[action] = yes; return null; }
+    };
+    const listed = await ask('GetConfiguration', {}), keys = listed ? this.readKeys(listed) : old?.keys ?? [];
     const [first] = await sql`select connector_id from connectors where charger_id = ${this.row.id} and connector_id > 0 order by connector_id limit 1`;
     for (const [action, payload] of [
       ['TriggerMessage', { requestedMessage: 'StatusNotification' }], ['GetLocalListVersion', {}],
@@ -759,19 +768,22 @@ export class Link {
       ['ChangeConfiguration', { key: 'ProxyProbe', value: '0' }], ['DataTransfer', { vendorId: 'proxy.probe' }], ['CancelReservation', { reservationId: 2_000_000_001 }],
     ] as const) {
       // A charger that ignores one unusual request may still answer the next.
-      try { await ask(action, payload); } catch (e) { if (!this.online || !(e instanceof NoAnswer)) throw e; this.supports[action] = false; }
+      try { await ask(action, payload); } catch (e) { if (!this.online || !(e instanceof NoAnswer)) throw e; found[action] = false; }
     }
     // After a reconnect the first answers may be from before a firmware change.
     if (this.peer !== peer) throw new NoAnswer('The charger reconnected');
-    await this.saveConfig({ at: new Date().toISOString(), firmware: text(this.row.last_boot?.firmwareVersion), keys, supports: this.supports });
+    // Refusals of other commands get another chance now, and after a new firmware everything does.
+    const firmware = text(this.row.last_boot?.firmwareVersion); // now, because it may have booted meanwhile
+    const kept = old && old.firmware === firmware ? Object.entries(this.supports).filter(([, yes]) => yes) : [];
+    this.supports = { ...Object.fromEntries(kept), ...found };
+    await this.saveConfig({ at: new Date().toISOString(), firmware, keys, supports: this.supports });
   }
   /** Remembers from any answer, also to the provider's requests, whether the charger knows a command. */
-  private learn(action: string, outcome: any) {
-    let yes = true;
-    if (outcome instanceof CallError) { if (!/^Not(Implemented|Supported)$/.test(outcome.code)) return; yes = false; }
-    else if (outcome instanceof Error) return;
-    else if (outcome?.status === 'NotSupported' && /^(SetChargingProfile|UnlockConnector|SendLocalList)$/.test(action)) yes = false;
-    if (this.supports[action] === yes) return;
+  private learn(action: string, payload: any, outcome: any) {
+    const yes = verdict(action, outcome);
+    if (yes === null || this.supports[action] === yes) return;
+    // What worked once is supported: a refusal then is about that one request, not about the command.
+    if (!yes && (this.supports[action] || (action === 'SetChargingProfile' && payload?.csChargingProfiles?.chargingProfilePurpose !== 'TxDefaultProfile'))) return;
     this.supports[action] = yes;
     const c = this.row.config;
     if (c) void this.saveConfig({ ...c, supports: this.supports }).catch((e) => console.error('Charger setup:', e));
