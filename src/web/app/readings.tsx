@@ -94,10 +94,8 @@ const Switch = ({ label, options, value, onPick }: { label: string; options: [st
 
 const amount = (v: number, d: number) => v.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
 const PHASE = ['L1', 'L2', 'L3'];
-/** The voltage per phase: as reported, or else worked out from power and current when enough current flows. */
-const voltage = (x: Sample, reported: boolean) => (reported ? x[9] : x[8]?.map((w, i) => { const a = x[7]?.[i]; return w != null && a != null && a >= 1 ? w / a : null; }) ?? null);
 
-/** Everything these readings can show. */
+/** Everything these readings can show: only what the charger reported. Power over current is no voltage, as the power factor is not known. */
 function seriesOf(s: Any, rows: Sample[], relative: boolean): Series[] {
   const start = Date.parse(s.started_at), stop = !s.active && s.stopped_at ? Date.parse(s.stopped_at) : null, base = relative ? s.meter_start : 0, list: Series[] = [];
   const of = (value: (x: Sample) => number | null | undefined): Dot[] => { const out: Dot[] = []; for (const x of rows) { const v = value(x); if (v != null) out.push({ t: x[1], v }); } return out; };
@@ -113,8 +111,8 @@ function seriesOf(s: Any, rows: Sample[], relative: boolean): Series[] {
   if (power.length) list.push({ id: 'power', name: 'Power', note: `highest ${amount(highest(power), 1)} kW`, lines: [{ name: 'Power', look: '', dots: power }], unit: 'kW', decimals: 2, zero: true });
   const amps = perPhase((x) => x[7]), offer = of((x) => x[6]);
   if (amps.length || offer.length) list.push({ id: 'current', name: 'Current', note: amps.length ? `highest ${amount(Math.max(...amps.map((l) => highest(l.dots))), 1)} A` : 'offered by the charger', lines: [...amps, ...(offer.length ? [{ name: 'Offered', look: 'offer', dots: offer }] : [])], unit: 'A', decimals: 1, zero: true });
-  const reported = rows.some((x) => x[9]), volts = perPhase((x) => voltage(x, reported));
-  if (volts.length) list.push({ id: 'voltage', name: 'Voltage', note: reported ? 'reported by the charger' : 'worked out from power and current', lines: volts, unit: 'V', decimals: 0 });
+  const volts = perPhase((x) => x[9]);
+  if (volts.length) list.push({ id: 'voltage', name: 'Voltage', note: 'reported by the charger', lines: volts, unit: 'V', decimals: 0 });
   if (soc.length) list.push({ id: 'battery', name: 'Battery', note: `${s.soc ?? soc.at(-1)!.v}%`, lines: [{ name: 'Battery', look: '', dots: soc }], unit: '%', decimals: 0, range: [0, 100] });
   return list;
 }
@@ -144,7 +142,7 @@ export function List({ s, rows: all, relative, show, pick }: { s: Any; rows: Sam
     ['energy', relative ? 'Energy' : 'Meter', (x) => (x[2] != null ? `${relative ? x[2] - s.meter_start : x[2]} Wh` : '')],
     ['power', 'Power', (x) => (x[3] != null ? `${kwh(x[3], 1)} kW` : '')],
     ['current', 'Current L1 / L2 / L3', (x) => (x[7] ? `${phases(x[7], 1)} A` : '')], ['current', 'Offered', (x) => (x[6] != null ? `${amount(x[6], 1)} A` : '')],
-    ['voltage', reported ? 'Voltage' : 'Voltage (worked out)', (x) => { const t = phases(voltage(x, reported), 0); return t && `${t} V`; }],
+    ...(reported ? [['voltage', 'Voltage', (x: Sample) => { const t = phases(x[9], 0); return t && `${t} V`; }]] : []),
     ['battery', 'Battery', (x) => (x[4] != null ? `${x[4]}%` : '')],
   ] as [string, string, (x: Sample) => string][]).filter(([id]) => show(id));
   const box = useRef<HTMLDivElement>(null), [row, setRow] = useState(41), [seen, setSeen] = useState<[number, number]>([0, 12]);

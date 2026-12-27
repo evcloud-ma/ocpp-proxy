@@ -26,7 +26,7 @@ test('the container at home passes on what Home Assistant tells, and nothing whe
     assert.deepEqual(got[0], { url: '/api/grids/7/meter', auth: 'Bearer K', body: { total_w: 1300, amps: [6], peak_w: 2992 } }); assert.deepEqual(asked, ['s.total', 's.back', 's.peak', 's.v', 's.v2', 's.v3', 's.l1']);
     change('s.back', '0'); await sleep(400); assert.equal(got.length, 1); // the total itself said nothing new
     for (let i = 0; i < 10; i++) change('s.total', String(2 + i / 10)); await until(() => got.at(-1).body.total_w === 2900, 'the last value'); assert.ok(got.length <= 3);
-    change('s.v', '230'); change('s.v2', '0'); change('s.v3', '236'); change('s.total', '3'); await until(() => got.at(-1).body.total_w === 3000, 'the voltages'); assert.deepEqual(got.at(-1).body.volts, [230, 233, 236]); // the second is not measured
+    change('s.v', '230'); change('s.v2', '0'); change('s.v3', '236'); change('s.total', '3'); await until(() => got.at(-1).body.total_w === 3000, 'the voltages'); assert.deepEqual(got.at(-1).body.volts, [230, null, 236]); // the second is not measured
     const n = got.length; change('s.total', 'unavailable'); await sleep(400); assert.equal(got.length, n);
     ws.terminate(); await until(() => joined === 2, 'a new connection', 9000);
   } finally { p.kill(); server.close(); ha.close(); for (const c of ha.clients) c.terminate(); }

@@ -109,7 +109,7 @@ test('grids of others and wrong values are refused', async () => {
   assert.equal((await b.req('POST', '/api/grids', { ...GRID, chargers: [{ id: mine.id }] })).status, 404); assert.deepEqual(await b.ok('GET', '/api/grids'), []);
   for (const rules of [{ limits: [{ w: -1, minutes: 15 }] }, { limits: [{ w: 1, minutes: 20 }] }, { hours: [{ from: '25:00', to: '01:00' }] }, { settle_s: 0 }, { fuse_a: 1 }]) assert.equal((await a.req('POST', '/api/grids', { ...GRID, rules })).status, 400, JSON.stringify(rules));
   assert.equal((await a.req('POST', '/api/grids', { ...GRID, timezone: 'Mars/Base' })).status, 400);
-  for (const r of [{}, { total_w: 'x' }, { total_w: 1, amps: [] }, { total_w: 1, volts: 5 }, { total_w: 1, volts: [] }, { total_w: 1, volts: [230, 0, 230] }]) assert.equal((await a.req('POST', `/api/grids/${id}/meter`, r)).status, 400);
+  for (const r of [{}, { total_w: 'x' }, { total_w: 1, amps: [] }, { total_w: 1, volts: 5 }, { total_w: 1, volts: [] }, { total_w: 1, volts: [null, null, null] }, { total_w: 1, volts: [230, 0, 230] }]) assert.equal((await a.req('POST', `/api/grids/${id}/meter`, r)).status, 400);
   await a.ok('DELETE', `/api/chargers/${mine.id}`); assert.deepEqual((await a.ok('GET', '/api/grids'))[0].chargers, []);
 });
 });

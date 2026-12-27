@@ -19,11 +19,11 @@ async function send() {
   if (wait > 0) { timer = setTimeout(send, wait); return; }
   const v = (id?: string) => (id ? values.get(id) : 0), t = v(total), r = v(returned), a = amps.map(v), p = v(peak);
   if (t === undefined || r === undefined || a.includes(undefined)) return say('Waiting for other values from Home Assistant');
-  // A phase without a value gets the average of the others: some meters give 0 for a phase that is not measured.
-  const seen = volts.map(v).map((x) => (x && x >= 90 ? x : 0)), known = seen.filter(Boolean), mean = known.reduce((n, x) => n + x, 0) / known.length;
+  // Some meters give 0 for a phase that they do not measure.
+  const u = volts.map(v).map((x) => (x && x >= 90 ? x : null));
   fresh = false; sending = true; sentAt = Date.now();
   try {
-    const x = await fetch(`${url}/api/grids/${grid}/meter`, { method: 'POST', signal: AbortSignal.timeout(10_000), headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ total_w: Math.round(t - r), ...(amps.length ? { amps: a } : {}), ...(known.length ? { volts: seen.map((x) => x || mean) } : {}), ...(peak && p !== undefined ? { peak_w: Math.round(p) } : {}) }) });
+    const x = await fetch(`${url}/api/grids/${grid}/meter`, { method: 'POST', signal: AbortSignal.timeout(10_000), headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ total_w: Math.round(t - r), ...(amps.length ? { amps: a } : {}), ...(u.some((x) => x !== null) ? { volts: u } : {}), ...(peak && p !== undefined ? { peak_w: Math.round(p) } : {}) }) });
     const body: any = await x.json().catch(() => null);
     say(x.ok ? (body?.used ? 'Sending readings' : 'Sending readings, but balancing is off for this grid') : `The server refused the readings: ${body?.error ?? x.status}`);
   } catch (e) { say(`The server cannot be reached: ${(e as Error).message}`); }

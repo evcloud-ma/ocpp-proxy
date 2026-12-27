@@ -52,7 +52,7 @@ export interface Input {
   total_w: number; meter_t: number; // the whole home including the cars, below zero when it feeds in
   amps?: number[]; // of each phase
   peak_w: number; // the highest peak of this month so far
-  volts: number | number[]; // one for all phases, or that of each phase
+  volts: number | (number | null)[]; // one for all phases, or that of each phase. Null when it is not measured
   cars: Car[]; // those with a session. One that is missing has left
   orders?: Limit[]; // limits that come and go
 }
@@ -63,8 +63,9 @@ const SPARE = 0.85, HUNGRY = 0.9;
 export type Reason = 'start' | 'room' | 'busy' | 'pause' | 'turn' | 'not-allowed' | 'no-meter';
 export interface Decision { id: number; limit: number; reason: Reason }
 
-/** The voltage of a phase, 0 being the first. Without a phase, the average. */
-const volt = (i: Input, phase?: number) => (typeof i.volts === 'number' ? i.volts : (phase === undefined ? undefined : i.volts[phase]) ?? i.volts.reduce((a, b) => a + b, 0) / i.volts.length);
+const mean = (list: number[]) => list.reduce((a, b) => a + b, 0) / list.length;
+/** The voltage of a phase, 0 being the first. Without a phase or its value, the average of those that are measured. Only to turn W into A: it is never shown. */
+const volt = (i: Input, phase?: number) => (typeof i.volts === 'number' ? i.volts : (phase === undefined ? undefined : i.volts[phase]) ?? mean(i.volts.filter((x) => x !== null)));
 /** The power of a car for each amp. */
 const perAmp = (i: Input, c: Car) => (c.phases === 3 ? 3 * volt(i) : volt(i, (c.phase ?? 1) - 1));
 

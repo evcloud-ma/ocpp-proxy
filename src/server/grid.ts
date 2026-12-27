@@ -12,7 +12,7 @@ import type { Session } from './ocpp/sessions.ts';
  */
 export interface GridRow { id: number; user_id: number; name: string; timezone: string; enabled: boolean; rules: Partial<Rules>; peak_w: number; peak_month: string | null; base_w: number | null }
 interface Member { id: number; name: string; grid_share: number | null; grid_max_a: number; grid_phases: 1 | 3; grid_phase: 1 | 2 | 3 }
-export interface Reading { total_w: number; amps?: number[]; volts: number | number[]; peak_w?: number; orders: Limit[] }
+export interface Reading { total_w: number; amps?: number[]; volts: number | (number | null)[]; peak_w?: number; orders: Limit[] }
 interface Told { session: number; decision: Decision & { at: number }; sent: number | null; tryAt: number; ignored: boolean; asked: number; connectors: number[]; seen: string; w: number | null; at: number }
 
 const live = new Map<number, Live>();
@@ -194,6 +194,6 @@ export function gridInput(b: any) {
 export function readingInput(b: any): Reading {
   const amps = b.amps === undefined ? undefined : Array.isArray(b.amps) && b.amps.length >= 1 && b.amps.length <= 3 ? b.amps.map((a: unknown) => number(a, 'The current of a phase, in A,', -1000, 1000)) : bad('The currents must be a list of 1 to 3 phases.');
   if (b.orders !== undefined && (!Array.isArray(b.orders) || b.orders.length > 10)) bad('The orders must be a list of up to 10 limits.');
-  const volt = (x: unknown) => number(x, 'The voltage', 90, 300), volts = b.volts === undefined ? 230 : !Array.isArray(b.volts) ? volt(b.volts) : b.volts.length >= 1 && b.volts.length <= 3 ? b.volts.map(volt) : bad('The voltages must be a list of 1 to 3 phases.');
+  const volt = (x: unknown) => number(x, 'The voltage', 90, 300), volts = b.volts === undefined ? 230 : !Array.isArray(b.volts) ? volt(b.volts) : b.volts.length <= 3 && b.volts.some((x: unknown) => x !== null) ? b.volts.map((x: unknown) => (x === null ? null : volt(x))) : bad('The voltages must be a list of 1 to 3 phases, with null for one that is not measured.');
   return { total_w: number(b.total_w, 'The power of the home, total_w,', -1e6, 1e6), amps, volts, ...(b.peak_w === undefined ? {} : { peak_w: number(b.peak_w, 'The peak of the month', 0, 1e6) }), orders: (b.orders ?? []).map(limitInput) };
 }
