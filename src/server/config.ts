@@ -46,6 +46,12 @@ export const config = {
   },
   /** How much more energy than the time allows is still taken as normal, because clocks and meters are not exact. */
   readingSlackWh: Number(env.READING_SLACK_WH ?? 1500),
+  grid: {
+    everyMs: Number(env.GRID_EVERY_MS ?? 1000),
+    releaseMs: Number(env.GRID_RELEASE_MS ?? 5000),
+    /** How long after a change a charger that still draws more is taken to ignore it. */
+    followMs: Number(env.GRID_FOLLOW_MS ?? 60_000),
+  },
   jobs: {
     everyMs: Number(env.JOBS_EVERY_MS ?? 30_000),
     hourlyMs: Number(env.JOBS_HOURLY_MS ?? 3600_000),

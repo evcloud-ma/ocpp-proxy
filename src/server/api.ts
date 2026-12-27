@@ -3,6 +3,7 @@ import { config } from './config.ts';
 import { encrypt, hashPassword, sha256 } from './crypto.ts';
 import { sql } from './db.ts';
 import { openStream, subscribe } from './events.ts';
+import { gridInput, gridMeter, gridStatus, loadGrids, readingInput } from './grid.ts';
 import { bad, date, Failure, id, missing, opt, str } from './http.ts';
 import { assertPublicHost, IDENTITY, linkOf, reloadCharger } from './ocpp/gateway.ts';
 import { flushLogs } from './ocpp/log.ts';
@@ -48,7 +49,7 @@ export function apiRoutes(app: FastifyInstance) {
   app.get('/api/overview', async (req) => {
     const u = req.user.id;
     const [chargers, connectors, sessions, pending] = await Promise.all([
-      sql`select id, identity, name, password is not null has_password, provider_enabled, provider_url, provider_identity, provider_password is not null has_provider_password, tariff_id, mask_local, config, vendor, model, serial, firmware, connected_at, last_seen_at, secure,
+      sql`select id, identity, name, password is not null has_password, provider_enabled, provider_url, provider_identity, provider_password is not null has_provider_password, tariff_id, grid_id, mask_local, config, vendor, model, serial, firmware, connected_at, last_seen_at, secure,
         (select count(*)::int from provider_queue q where q.charger_id = c.id) queued from chargers c where user_id = ${u} order by name, id`,
       sql`select k.charger_id, k.connector_id, k.status, k.error_code, k.info, k.updated_at from connectors k join chargers c on c.id = k.charger_id where c.user_id = ${u} order by k.connector_id`,
       sql<Session[]>`select s.*, t.form tag_form, ${imageVersion} tag_image from sessions s left join tags t on t.id = s.tag_id where s.user_id = ${u} and s.active order by s.started_at`,
@@ -56,7 +57,7 @@ export function apiRoutes(app: FastifyInstance) {
     ]);
     const active = await Promise.all(sessions.map(async (s) => ({ ...s, cost: await priceSession(s, new Date(), s.last_wh ?? s.meter_start) })));
     return {
-      chargers: chargers.map((c) => ({ ...c, link: linkOf(c.id)?.status() ?? { online: false, provider: 'off' }, connectors: connectors.filter((k) => k.charger_id === c.id) })),
+      chargers: chargers.map((c) => ({ ...c, link: linkOf(c.id)?.status() ?? { online: false, provider: 'off' }, balance: c.grid_id ? gridStatus(c.grid_id)?.chargers[c.id] ?? null : null, connectors: connectors.filter((k) => k.charger_id === c.id) })),
       active, pending,
     };
   });
@@ -104,6 +105,7 @@ export function apiRoutes(app: FastifyInstance) {
     if ((await sql`select 1 from sessions where charger_id = ${c.id} and active limit 1`).length) bad('Stop or close the running session first.');
     await sql`delete from chargers where id = ${c.id}`;
     await reloadCharger(c.id);
+    if (c.grid_id) await loadGrids();
     return { ok: true };
   });
 
@@ -226,6 +228,43 @@ export function apiRoutes(app: FastifyInstance) {
   app.post<Req>('/api/tariffs', async (req) => ({ id: (await sql`insert into tariffs ${sql({ ...tariffInput(req.body ?? {}), user_id: req.user.id } as any)} returning id`)[0]!.id }));
   app.put<Req>('/api/tariffs/:id', async (req) => ((await sql`update tariffs set ${sql(tariffInput(req.body ?? {}) as any)} where id = ${id(req.params.id, 'Tariff')} and user_id = ${req.user.id}`).count ? { ok: true } : missing('Tariff')));
   app.delete<Req>('/api/tariffs/:id', async (req) => ((await sql`delete from tariffs where id = ${id(req.params.id, 'Tariff')} and user_id = ${req.user.id}`).count ? { ok: true } : missing('Tariff')));
+
+  // ---- grids ----
+
+  app.get('/api/grids', async (req) => {
+    const [grids, chargers] = await Promise.all([sql`select id, name, timezone, enabled, rules, peak_w, peak_month from grids where user_id = ${req.user.id} order by name, id`,
+      sql`select id, name, grid_id, grid_share share, grid_max_a max_a, grid_phases phases, grid_phase phase, balanced from chargers where user_id = ${req.user.id} order by name, id`]);
+    return grids.map((g) => { const now = gridStatus(g.id); return { ...g, reading: now?.reading ?? null, chargers: chargers.filter((c) => c.grid_id === g.id).map(({ grid_id, ...c }) => ({ ...c, online: linkOf(c.id)?.online ?? false, now: now?.chargers[c.id] ?? null })) }; });
+  });
+  const saveGrid = async (userId: number, gridId: number | null, b: any) => {
+    const { set, chargers } = gridInput(b);
+    const saved = await sql.begin(async (tx) => {
+      const row = { ...set, rules: tx.json(set.rules) }, [g] = gridId ? await tx`update grids set ${tx(row as any)} where id = ${gridId} and user_id = ${userId} returning id` : await tx`insert into grids ${tx({ ...row, user_id: userId } as any)} returning id`;
+      if (!g) return missing('Grid');
+      await tx`update chargers set grid_id = null where grid_id = ${g.id} and id <> all(${chargers.map((c: any) => c.id)}::bigint[])`;
+      for (const { id: chargerId, ...c } of chargers) if (!(await tx`update chargers set ${tx({ ...c, grid_id: g.id })} where id = ${chargerId} and user_id = ${userId}`).count) missing('Charger');
+      return g.id as number;
+    });
+    await loadGrids();
+    return saved;
+  };
+  app.post<Req>('/api/grids', async (req) => {
+    const [{ n }] = await sql`select count(*)::int n from grids where user_id = ${req.user.id}` as any;
+    if (n >= 20) bad('An account can have up to 20 grids.');
+    return { id: await saveGrid(req.user.id, null, req.body ?? {}) };
+  });
+  app.put<Req>('/api/grids/:id', async (req) => { await saveGrid(req.user.id, id(req.params.id, 'Grid'), req.body ?? {}); return { ok: true }; });
+  app.delete<Req>('/api/grids/:id', async (req) => {
+    if (!(await sql`delete from grids where id = ${id(req.params.id, 'Grid')} and user_id = ${req.user.id}`).count) missing('Grid');
+    await loadGrids();
+    return { ok: true };
+  });
+  /** What the meter of a home reads now. Send it every few seconds. */
+  app.post<Req>('/api/grids/:id/meter', async (req) => {
+    const [g] = await sql`select id from grids where id = ${id(req.params.id, 'Grid')} and user_id = ${req.user.id}`;
+    if (!g) missing('Grid');
+    return { ok: true, used: gridMeter(g!.id, readingInput(req.body ?? {})) };
+  });
 
   // ---- sessions ----
 

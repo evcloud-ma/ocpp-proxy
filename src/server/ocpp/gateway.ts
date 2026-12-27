@@ -26,12 +26,14 @@ export interface ChargerRow {
   /** 'unseen' when the provider has not heard the last boot, 'Pending' or 'Rejected' when it did not accept it. */
   provider_boot: string | null;
   last_seen_at: Date | null;
+  /** How load balancing limits this charger now. */
+  balanced: 'max' | 'session' | null;
 }
 /** What the charger told about itself: its settings, and which commands it turned out to support. */
 export interface ChargerConfig { at: string; firmware: string | null; keys: { key: string; value: string | null; readonly: boolean }[]; supports: Record<string, boolean> }
 
 /** This app's own profiles in the charger, by number: the lasting limit, the limit of the running session, and its pause. */
-const PROFILES = { lasting: 7_000_001, session: 7_000_002, pause: 7_000_003 };
+const PROFILES = { lasting: 7_000_001, session: 7_000_002, pause: 7_000_003, balance: 7_000_004 };
 type Profile = keyof typeof PROFILES;
 interface Tag { id: number; uid: string; name: string; route: 'local' | 'provider'; enabled: boolean; expires_at: Date | null; tariff_id: number | null }
 interface PendingStart { idTag: string; connectorId: number | null; route: 'local' | 'provider'; source: 'app' | 'provider'; until: number }
@@ -170,7 +172,7 @@ export class Link {
   reload(row: ChargerRow) {
     const b = this.row, moved = (['provider_enabled', 'provider_url', 'provider_identity', 'provider_password'] as const).some((k) => b[k] !== row[k]);
     const drop = b.password !== row.password || b.identity !== row.identity;
-    this.row = { ...row, config: b.config ?? row.config, provider_boot: b.provider_boot };
+    this.row = { ...row, config: b.config ?? row.config, provider_boot: b.provider_boot, balanced: b.balanced };
     if (moved) this.noteBoot(row.provider_enabled && row.last_boot ? 'unseen' : null);
     if (drop) this.disconnect(1000, 'Settings changed');
     else if (moved && this.online) { this.closeProvider(); this.connectProvider(); }
@@ -819,6 +821,7 @@ export class Link {
         if (!s) return { refused: 'No session is running on this connector.' };
         results.push(await this.setProfile(connector, 'pause', 0, s));
       } else if (change.limit_a === null) {
+        this.chosen = null;
         const gone = [await this.clearProfile(connector, 'session'), await this.clearProfile(connector, 'lasting')];
         this.reportSoon(connector, s);
         return { refused: gone.includes(null) ? 'The charger did not confirm that its limits are gone. It may not support removing them.' : null };
@@ -831,7 +834,9 @@ export class Link {
         results.push(await this.setProfile(connector, 'lasting', amps, s, phases));
         // A session that is on hold stays on hold: the limit counts from the moment it resumes. Without a second level the
         // limit would take the place of the pause.
-        if (s && (k.status !== 'SuspendedEVSE' || this.topLevel)) results.push(await this.setProfile(connector, 'session', amps, s, phases));
+        this.chosen = amps;
+        if (s && this.row.balanced === 'session' && this.balancing) results.push(await this.setProfile(connector, 'session', Math.min(amps, this.balancing.amps), s, phases));
+        else if (s && (k.status !== 'SuspendedEVSE' || this.topLevel)) results.push(await this.setProfile(connector, 'session', amps, s, phases));
         this.reportSoon(connector, s);
         const [lasting, session] = results.map((r) => r === 'Accepted'), refused = this.refusal(results);
         const warning = refused || session === undefined || lasting === session ? undefined : session ? 'The charger took this limit for the running session only, not for the ones after it.' : 'The charger took this limit for later sessions, but not for the running one.';
@@ -847,6 +852,7 @@ export class Link {
     if (!s) return { refused: 'No session is running on this connector.', released: false };
     // Lifting the pause brings back the limits that the charger keeps.
     if (await this.oneByOne(() => this.clearProfile(connector, 'pause'))) { const released = await this.released(connector); this.reportSoon(connector, s); return { refused: null, released }; }
+    if (this.balancing?.amps === 0) return { refused: 'Load balancing holds this session back until there is room for it.', released: false };
     // There was no pause of ours. If the charger holds the session back by itself, ask outright for the current it last offered
     // in this session. That becomes the limit of the session, so it is never made up, and the answer tells it.
     const [k] = await sql`select status from connectors where charger_id = ${this.row.id} and connector_id = ${connector}`;
@@ -874,6 +880,8 @@ export class Link {
   }
   /** Whether this charger only takes limits in watts. */
   private get watts() { const units = this.setting('ChargingScheduleAllowedChargingRateUnit') ?? ''; return /power|\bw\b/i.test(units) && !/current|\ba\b/i.test(units); }
+  /** Asks for readings now. The answer comes in like any other reading. */
+  report(connectors: number[]) { if (this.online && this.row.config?.supports.TriggerMessage !== false) for (const connectorId of connectors) this.command('TriggerMessage', { requestedMessage: 'MeterValues', connectorId }).catch(() => {}); }
   /** Asks for fresh readings once a change has taken effect, so that the pages show the charger's own values. */
   private reportSoon(connector: number, s: Session | null) {
     if (s && this.row.config?.supports.TriggerMessage !== false) setTimeout(() => { if (this.online) this.command('TriggerMessage', { requestedMessage: 'MeterValues', connectorId: connector }).catch(() => {}); }, config.ocpp.reportMs);
@@ -925,6 +933,64 @@ export class Link {
   /** Removes one of this app's own profiles. False when the charger did not have it, null when it did not do it. */
   private async clearProfile(connector: number, which: Profile): Promise<boolean | null> {
     try { return (await this.command('ClearChargingProfile', { id: PROFILES[which] + connector * 10 })).status === 'Accepted'; } catch (e) { if (!(e instanceof CallError)) throw e; return null; }
+  }
+  /** What load balancing allows now. */
+  private balancing: { amps: number; phases: number } | null = null;
+  /** The limit the owner chose since this app started. Only needed when balancing has to use the session's own limit. */
+  private chosen: number | null = null;
+  /**
+   * Keeps the whole charger below a current, or lifts that with null. A ChargePointMaxProfile does this best: the charger takes
+   * the lowest of it and the other limits, so those of the owner and the provider still count. A charger that does not take one
+   * gets the limit of its running session changed instead. Returns whether the charger accepted it.
+   */
+  balance(amps: number | null, phases = 1): Promise<boolean> {
+    return this.oneByOne(async () => {
+      if (amps === null) {
+        const active = this.row.balanced === 'session' ? await this.activeAll() : [];
+        if (this.row.balanced === 'max' && (await this.clearMax()) === null) return false;
+        // Without the limit of the session, the owner's lasting one counts again.
+        for (const s of active) if ((await this.clearProfile(s.connector_id, 'session')) === null) return false;
+        this.balancing = null; await this.balancedBy(null);
+        return true;
+      }
+      this.balancing = { amps, phases };
+      if (this.row.balanced !== 'session') {
+        await this.balancedBy('max'); // first, so that it is also cleaned up when the answer gets lost
+        if ((await this.setMax(amps, phases)) === 'Accepted') return true;
+        await this.balancedBy('session');
+      }
+      return this.balanceSessions();
+    });
+  }
+  /** After a charger accepted a limit and ignored it. Returns false when there is nothing else to try. */
+  otherWay(): Promise<boolean> {
+    return this.oneByOne(async () => {
+      if (this.row.balanced !== 'max') return false;
+      await this.clearMax(); await this.balancedBy('session');
+      return true;
+    });
+  }
+  private async balancedBy(way: ChargerRow['balanced']) {
+    if (this.row.balanced === way) return;
+    this.row.balanced = way;
+    await sql`update chargers set balanced = ${way} where id = ${this.row.id}`;
+  }
+  private activeAll() { return sql<Session[]>`select * from sessions where charger_id = ${this.row.id} and active order by id`; }
+  private async balanceSessions() {
+    const { amps, phases } = this.balancing!, all = await this.activeAll(), n = Math.min(all.length, Math.floor(amps / 6)), results: string[] = [];
+    // Several connectors share what the charger gets. When that is too little for each, the first ones go on.
+    for (const [i, s] of all.entries()) results.push(await this.setProfile(s.connector_id, 'session', i < n ? Math.min(Math.floor(amps / n), this.chosen ?? Infinity) : 0, s, phases));
+    return results.every((r) => r === 'Accepted');
+  }
+  private async clearMax(): Promise<boolean | null> {
+    try { return (await this.command('ClearChargingProfile', { id: PROFILES.balance })).status === 'Accepted'; } catch (e) { if (!(e instanceof CallError)) throw e; return null; }
+  }
+  private async setMax(amps: number, phases: number): Promise<string> {
+    const watts = this.watts, profile = {
+      chargingProfileId: PROFILES.balance, stackLevel: 0, chargingProfilePurpose: 'ChargePointMaxProfile', chargingProfileKind: 'Absolute',
+      chargingSchedule: { startSchedule: new Date(Date.now() - 60_000).toISOString(), chargingRateUnit: watts ? 'W' : 'A', chargingSchedulePeriod: [{ startPeriod: 0, limit: watts ? amps * 230 * phases : amps }] },
+    };
+    try { return text((await this.command('SetChargingProfile', { connectorId: 0, csChargingProfiles: profile })).status) ?? 'Rejected'; } catch (e) { if (!(e instanceof CallError)) throw e; return 'NotSupported'; }
   }
   private refusal(results: string[]): string | null {
     if (!results.length || results.includes('Accepted')) return null;

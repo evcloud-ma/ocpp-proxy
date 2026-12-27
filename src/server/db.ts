@@ -158,6 +158,17 @@ alter table sessions add column reported_start numeric, add column reported_stop
 -- Facts about this server. backup_at is written by the backup container after each good dump.
 create table server_state (key text primary key, at timestamptz not null default now());
 insert into server_state (key) values ('backup_at');
+`, `
+-- A connection to the network, with the limits that its chargers have to stay within together.
+create table grids (
+  id bigserial primary key, user_id bigint not null references users on delete cascade, name text not null, timezone text not null, enabled boolean not null default false,
+  rules jsonb not null, peak_w numeric not null default 0, peak_month text, base_w numeric, created_at timestamptz not null default now()
+);
+create index on grids (user_id);
+-- grid_share is a percentage. balanced: how this app limits the charger now, 'max' or 'session'. Null when it does not.
+alter table chargers add column grid_id bigint references grids on delete set null, add column grid_share numeric, add column grid_max_a int not null default 16,
+  add column grid_phases smallint not null default 1, add column grid_phase smallint not null default 1, add column balanced text;
+create index on chargers (grid_id);
 `];
 
 export async function migrate() {

@@ -7,6 +7,7 @@ import { apiRoutes } from './api.ts';
 import { config } from './config.ts';
 import { migrate, sql } from './db.ts';
 import { Failure } from './http.ts';
+import { startGrids } from './grid.ts';
 import { startJobs } from './jobs.ts';
 import { mailEnabled } from './mail.ts';
 import { closeAll, handleUpgrade } from './ocpp/gateway.ts';
@@ -55,7 +56,7 @@ app.setNotFoundHandler((req, reply) => {
 });
 
 app.server.on('upgrade', (req, socket, head) => void handleUpgrade(req, socket, head));
-const stopJobs = startJobs();
+const stopJobs = startJobs(), stopGrids = startGrids();
 await app.listen({ port: config.port, host: '0.0.0.0' });
 console.log(`Listening on port ${config.port}. Email is ${mailEnabled ? 'on' : 'off'}.`);
 
@@ -64,7 +65,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, async () => {
     if (stopping) return;
     stopping = true;
-    stopJobs();
+    stopJobs(); stopGrids();
     await closeAll();
     await app.close();
     await new Promise((r) => setTimeout(r, 300));
