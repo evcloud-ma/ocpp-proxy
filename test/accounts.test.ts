@@ -91,3 +91,13 @@ test('a provider password needs a charger password', async () => {
   assert.match((await u.req('PUT', `/api/chargers/${id}`, { ...base, password: '' })).body.error, /provider password first/);
   await u.ok('PUT', `/api/chargers/${id}`, base); await u.ok('PUT', `/api/chargers/${id}`, { ...base, password: '', provider_password: '' });
 });
+
+test('with another APP_SECRET, two-factor users still get in with a recovery code', async () => {
+  const own = await new App().start();
+  try {
+    const u = await own.user(), { secret } = await u.ok('POST', '/api/me/totp/setup'), { recovery } = await u.ok('POST', '/api/me/totp/enable', { code: code(secret, -1), password: 'correct horse' });
+    await own.halt(); own.env.APP_SECRET = 'y'.repeat(40); await own.boot();
+    const enter = (code: string) => new Client(own).req('POST', '/api/auth/login', { username: u.name, password: 'correct horse', code }).then((r) => r.status);
+    assert.equal(await enter(code(secret)), 401); assert.equal(await enter(recovery[0]), 200); assert.equal(await enter(recovery[0]), 401);
+  } finally { await own.stop(); }
+});

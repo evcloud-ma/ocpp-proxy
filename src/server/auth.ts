@@ -77,7 +77,10 @@ async function secondFactor(u: User, code: string) {
   return false;
 }
 async function checkSecondFactor(u: User, code: string) {
-  const step = checkTotp(decrypt(u.totp_secret!), code, u.totp_last_step);
+  let secret: string | null = null;
+  // After a restore with another APP_SECRET it cannot be read any more. Recovery codes must work all the more then.
+  try { secret = decrypt(u.totp_secret!); } catch { console.error(`The two-factor secret of account ${u.id} cannot be read: APP_SECRET is not the one it was saved with`); }
+  const step = secret === null ? null : checkTotp(secret, code, u.totp_last_step);
   if (step !== null) {
     const r = await sql`update users set totp_last_step = ${step} where id = ${u.id} and totp_last_step < ${step}`;
     return r.count === 1;

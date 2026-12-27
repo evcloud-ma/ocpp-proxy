@@ -75,11 +75,25 @@ also covers `ocpp.aymane.xyz`.
 
 ## Backups
 
-`backups/` holds a dump per day for 14 days, on the same disk. To restore one:
+`backups/` holds a dump per day for 14 days, on the same disk as the database. **`.env` belongs to the backup**: its
+`APP_SECRET` encrypts the two-factor secrets and the provider passwords, and without it they are lost. Copy both to
+another place, for example from your own computer:
 
-    docker compose stop app
-    docker compose exec -T db pg_restore -U ocpp -d ocpp --clean --if-exists < backups/ocpp-2027-01-01.dump
-    docker compose start app
+    rsync -a citrineos:/home/ubuntu/ocpp/backups citrineos:/home/ubuntu/ocpp/.env ./ocpp-backup/
+
+To restore, put the `.env` that belongs to the dump in place first. Then replace the whole database. The
+restore is one transaction: if it fails, the database stays empty, and you can repeat the last three steps with this or
+another dump.
+
+    docker compose stop app backup
+    docker compose exec -T db pg_dump -Fc -U ocpp ocpp > backups/before-restore.dump
+    docker compose exec -T db dropdb -U ocpp --force ocpp
+    docker compose exec -T db createdb -U ocpp ocpp
+    docker compose exec -T db pg_restore -U ocpp -d ocpp --single-transaction --exit-on-error < backups/ocpp-2027-01-01.dump
+    docker compose up -d
+
+If `APP_SECRET` is lost for good, users sign in with a recovery code and set up two-factor authentication again (or run
+`reset-2fa` for them), and the provider passwords have to be entered again.
 
 ## Develop
 
