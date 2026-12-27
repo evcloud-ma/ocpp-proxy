@@ -28,9 +28,13 @@ every later answer. The dashboard shows only the controls that this charger supp
 it lists. "Explore again" repeats this.
 
 - Current limits and phases are charging profiles kept by the charger itself: a `TxDefaultProfile` that stays, plus a
-  `TxProfile` for the running session. The app stores none of it and shows what the charger reports. A pause is part of the
-  session's own profile. A session that the charger paused by itself can be resumed too, but the charger's own rules may
+  `TxProfile` for the running session. The app stores none of it and shows what the charger reports. A pause is a second
+  `TxProfile` one level higher, so resuming brings the session's limit back. A session that the charger paused by itself can be resumed too, but the charger's own rules may
   still hold it back.
+- Your limit comes before the provider's. It is written at the highest stack level the charger allows, so it outranks the
+  provider's lasting limits, and at the same level it takes their place; removing it does not bring theirs back. It is not
+  a guarantee: a profile that the provider sets for one transaction outranks your lasting limit in that session, and it can
+  replace the limit of the running session.
 - "Read from charger" refuses the next card and shows its number. Neither the provider nor the tag list sees it.
 
 ## API keys
