@@ -347,3 +347,10 @@ test('stops with the same placeholder number are different sessions, unless they
   await c.stop(0, 5000, { timestamp: at }); await c.stop(0, 9000); await c.stop(0, 5000, { timestamp: at });
   assert.deepEqual((await u.sessions()).map((s) => s.meter_stop).sort(), [5000, 9000]); assert.equal(p.of('StopTransaction').length, 2);
 });
+
+test('while the provider is down, a slow clock does not make an unknown card acceptable, being away does', async () => {
+  const { c } = await setup({ listen: false }), start = (tag: string, min: number) => c.start(tag, 0, { timestamp: new Date(Date.now() - min * 60_000).toISOString() }).then((r) => r.payload.idTagInfo.status);
+  const seen = async (min: number) => { await app.halt(); await app.sql`update chargers set last_seen_at = ${new Date(Date.now() - min * 60_000)}`; await app.boot(); await c.connect(); };
+  await seen(0); assert.equal(await start('STRANGE1', 3), 'Invalid');
+  await seen(60); assert.equal(await start('STRANGE2', 30), 'Accepted');
+});

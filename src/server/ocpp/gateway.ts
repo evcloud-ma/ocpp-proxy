@@ -607,7 +607,8 @@ export class Link {
     }
     // Provider unreachable: record it, queue it, and only allow what it accepted before or what already happened offline.
     const [known] = await sql`select 1 from seen_tags where user_id = ${this.row.user_id} and uid = ${idTag.toUpperCase()} and result = 'Accepted'`;
-    const offline = at !== null && now.getTime() - at.getTime() > 120_000;
+    // It counts as offline only if the charger was away then: a slow clock alone is no proof of that.
+    const offline = at !== null && now.getTime() - at.getTime() > 120_000 && at.getTime() < this.since && at.getTime() > (this.lastSeen?.getTime() ?? 0) - 60_000;
     const status = known || offline || r.pending ? 'Accepted' : 'Invalid';
     const s = await save({ route: 'provider', tx: await this.newTxId(), providerTx: null, status });
     await this.enqueue('StartTransaction', p, s);
