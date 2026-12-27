@@ -35,15 +35,18 @@ export function StartDialog({ chargers, active, initial, connector, onClose }: {
   );
 }
 
+const urlOf = (v: string) => { try { return new URL(v); } catch { return null; } };
 export function ChargerForm({ c, identity, onClose, saved }: { c?: Any; identity?: string; onClose: () => void; saved: (id?: number) => void }) {
   const { data: tariffs } = useData<Any[]>('/tariffs');
   const [fwd, setFwd] = useState(Boolean(c?.provider_enabled)), [mask, setMask] = useState(c?.mask_local !== false), [pw, setPw] = useState(false), [ppw, setPpw] = useState(false);
+  const [purl, setPurl] = useState<string>(c?.provider_url ?? ''), was = urlOf(c?.provider_url ?? ''), next = urlOf(purl);
+  const moved = Boolean(c?.has_provider_password && next && (was?.host !== next.host || (was.protocol === 'wss:' && next.protocol !== 'wss:'))), askPassword = !c?.has_provider_password || ppw || moved;
   return (
     <Dialog title={c ? 'Charger settings' : 'Add a charger'} onClose={onClose}>
       {!tariffs ? <Loading /> : <Form submit={c ? 'Save' : 'Add charger'} onSubmit={async (f) => {
         const body: Any = { name: f.name, identity: f.identity, tariff_id: f.tariff_id || null, provider_enabled: fwd, mask_local: mask, provider_url: f.provider_url ?? c?.provider_url, provider_identity: f.provider_identity ?? c?.provider_identity };
         if (f.password !== undefined && (f.password || c)) body.password = f.password;
-        if (f.provider_password !== undefined && (f.provider_password || c)) body.provider_password = f.provider_password;
+        if (f.provider_password !== undefined && (f.provider_password || ppw)) body.provider_password = f.provider_password;
         const r = await api(c ? 'PUT' : 'POST', c ? `/chargers/${c.id}` : '/chargers', body); toast(c ? 'Saved.' : 'Charger added.'); saved(r.id);
       }}>
         <div class="field-row"><Field label="Name"><input class="input" name="name" defaultValue={c?.name ?? identity ?? ''} required maxLength={80} /></Field>
@@ -52,9 +55,9 @@ export function ChargerForm({ c, identity, onClose, saved }: { c?: Any; identity
           : <p class="small">This charger has a password. <button type="button" class="btn-plain" onClick={() => setPw(true)}>Change or remove it</button></p>}
         <Field label="Tariff for local tags"><select class="input" name="tariff_id" defaultValue={c?.tariff_id ?? ''}><option value="">No price</option>{tariffs.map((t) => <option value={t.id} selected={t.id === c?.tariff_id}>{t.name}</option>)}</select></Field>
         <label class="check"><input type="checkbox" checked={fwd} onChange={(e) => setFwd(e.currentTarget.checked)} /><span>Forward to an OCPP provider<span class="sub">Tags you have not saved are checked and billed there.</span></span></label>
-        {fwd && <><Field label="Provider address" hint="Without the charger ID at the end."><input class="input mono" name="provider_url" placeholder="wss://ocpp.provider.com/1.6" defaultValue={c?.provider_url ?? ''} required /></Field>
+        {fwd && <><Field label="Provider address" hint="Without the charger ID at the end."><input class="input mono" name="provider_url" placeholder="wss://ocpp.provider.com/1.6" value={purl} onInput={(e) => setPurl(e.currentTarget.value)} required /></Field>
           <Field label="Charger ID at the provider" hint="Leave it empty if it is the same."><input class="input mono" name="provider_identity" defaultValue={c?.provider_identity ?? ''} maxLength={64} /></Field>
-          {!c?.has_provider_password || ppw ? <Field label="Provider password (optional)"><input class="input" name="provider_password" type="text" autocomplete="off" /></Field> : <p class="small">A provider password is saved. <button type="button" class="btn-plain" onClick={() => setPpw(true)}>Change or remove it</button></p>}
+          {askPassword ? <Field label="Provider password (optional)" hint={[moved && 'The address leads to another server, so the saved password is removed. Enter the one for the new address.', next?.protocol === 'ws:' && 'This address starts with ws://, so a password would be readable on the way. Use wss:// if the provider offers it.'].filter(Boolean).join(' ') || undefined}><input class="input" name="provider_password" type="text" autocomplete="off" /></Field> : <p class="small">A provider password is saved. <button type="button" class="btn-plain" onClick={() => setPpw(true)}>Change or remove it</button></p>}
           <label class="check"><input type="checkbox" checked={mask} onChange={(e) => setMask(e.currentTarget.checked)} /><span>Show as unavailable to the provider during local sessions<span class="sub">Otherwise the provider may offer a connector that you are using.</span></span></label></>}
       </Form>}
     </Dialog>

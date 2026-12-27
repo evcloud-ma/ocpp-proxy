@@ -21,6 +21,11 @@ const LOG_CUT = 3000;
 const FORMS = new Set(['card', 'fob', 'sticker', 'wristband', 'phone', 'other']);
 const imageVersion = sql`(select i.version from tag_images i where i.tag_id = t.id)`;
 
+/** Whether a provider address leads to another server than before, or gives up encryption. */
+function movedHost(before: string | null, after: string) {
+  const [a, b] = [before, after].map((x) => { try { return new URL(x ?? ''); } catch { return null; } });
+  return !a || !b || a.host !== b.host || (a.protocol === 'wss:' && b.protocol !== 'wss:');
+}
 /** Checks a base64 picture by its content, never by what the browser claims it is. */
 function picture(v: unknown) {
   if (typeof v !== 'string' || v.length > 420_000) return bad('This picture is too large.');
@@ -64,6 +69,8 @@ export function apiRoutes(app: FastifyInstance) {
     if (!IDENTITY.test(set.identity) || set.identity.includes('/')) bad('The charger ID cannot contain spaces, slashes or accents.');
     if (typeof b.password === 'string') set.password = b.password ? await hashPassword(str(b.password, 'Charger password', 8, 100, false)) : null;
     if (typeof b.provider_password === 'string') set.provider_password = b.provider_password ? encrypt(str(b.provider_password, 'Provider password', 1, 200, false)) : null;
+    // A saved password belongs to the server it was entered for, and to the encryption it was sent with.
+    if (old?.provider_password && set.provider_password === undefined && set.provider_url && movedHost(old.provider_url, set.provider_url)) set.provider_password = null;
     // The provider password is lent to whoever connects as the charger.
     const open = set.password === undefined ? !old?.password : !set.password;
     if (open && set.provider_password) bad('Set a charger password first. Without one, anyone who knows the address of this charger could use your provider account.');

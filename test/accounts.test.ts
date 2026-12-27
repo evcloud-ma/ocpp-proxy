@@ -74,6 +74,16 @@ test('charger addresses cannot be found by trying', async () => {
   await Promise.all(Array.from({ length: 31 }, (_, i) => at(`X${i}`, b))); assert.match(await at('CP1', b), /429/);
 });
 
+test('a saved provider password never goes to another server', async () => {
+  const p = await new Provider().listen(), q = await new Provider().listen(), u = await app.user(), base = { name: 'G', identity: 'CP1', provider_enabled: true };
+  const { id } = await u.charger({ ...base, provider_url: p.url, password: 'charger pass', provider_password: 'secret' }), c = await new Charger(app, `${u.name}/CP1`, { password: 'charger pass' }).connect();
+  await until(() => p.auth, 'the password'); const path = p.url.replace('/ocpp', '/other');
+  await u.ok('PUT', `/api/chargers/${id}`, { ...base, provider_url: path }); await until(() => p.connections === 2); assert.ok(p.auth); // same server
+  await u.ok('PUT', `/api/chargers/${id}`, { ...base, provider_url: q.url }); await until(() => q.connections === 1); assert.equal(q.auth, undefined);
+  await u.ok('PUT', `/api/chargers/${id}`, { ...base, provider_url: p.url }); await until(() => p.connections === 3); assert.equal(p.auth, undefined); // gone for good
+  await u.ok('PUT', `/api/chargers/${id}`, { ...base, provider_url: q.url, provider_password: 'another' }); await until(() => q.connections === 2); assert.ok(q.auth); c.close();
+});
+
 test('a provider password needs a charger password', async () => {
   const u = await app.user(), base = { name: 'G', identity: 'CP1', provider_enabled: true, provider_url: 'ws://127.0.0.1:9/ocpp' };
   assert.match((await u.req('POST', '/api/chargers', { ...base, provider_password: 'secret' })).body.error, /charger password first/);
