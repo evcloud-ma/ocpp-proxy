@@ -148,7 +148,7 @@ test('limits adapt to the charger: watts, relative profiles, refusal and no supp
   w.c.on.SetChargingProfile = () => ({ status: 'Rejected' }); const no = await w.limits({ limit_a: 6, phases: 3 });
   assert.equal(no.status, 409);
   const x = await setup((c) => { c.on.SetChargingProfile = NO(); }); await x.known();
-  assert.match((await x.limits({ limit_a: 6 })).body.error, /Choose the phases/); assert.match((await x.limits({ limit_a: 6, phases: 1 })).body.error, /does not support/); assert.equal((await x.get()).config.supports.SetChargingProfile, false);
+  assert.match((await x.limits({ limit_a: 6 })).body.error, /Choose the phases/); assert.match((await x.limits({ limit_a: 6, phases: 1 })).body.error, /does not support/); await until(async () => (await x.get()).config.supports.SetChargingProfile === false, 'the lesson'); // stored just after the answer
 });
 
 test('reading a card: refused once, shown in the app, and unknown to the provider', async () => {
@@ -201,6 +201,6 @@ test('an exploration that fails keeps what is known, and one refusal does not hi
   c.on.GetConfiguration = () => undefined; const before = (await get()).config; assert.equal((await again()).status, 504); assert.deepEqual((await get()).config, before);
   c.on.GetConfiguration = listing(keys); await c.start('AABB');
   c.on.SetChargingProfile = (p) => ({ status: p.csChargingProfiles.chargingProfilePurpose === 'TxDefaultProfile' ? 'Accepted' : 'NotSupported' });
-  assert.equal((await limits({ limit_a: 10, phases: 3 })).status, 200); assert.equal((await get()).config.supports.SetChargingProfile, true);
+  assert.equal((await limits({ limit_a: 10, phases: 3 })).status, 200); await until(async () => (await get()).config.supports.SetChargingProfile === true, 'the lesson');
   c.on.SetChargingProfile = () => ({ status: 'NotSupported' }); await limits({ limit_a: 10, phases: 3 }); await again(); assert.equal((await get()).config.supports.SetChargingProfile, true);
 });
