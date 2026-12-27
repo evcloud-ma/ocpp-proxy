@@ -52,7 +52,7 @@ tbody tr.click:hover{background:var(--bg-subtle)}
 .settings th{overflow-wrap:anywhere}
 .supports{list-style:none;padding:0;margin-top:.5rem;display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.25rem 1rem}
 details > summary{cursor:pointer}
-.read-card{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center}
+.read-card{display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end}
 .read-card .input{width:auto}
 @media (max-width:40rem){.chargers header{grid-template-columns:1fr}.conn-body{padding-inline-start:0}}
 

@@ -23,10 +23,11 @@ function ReadCard({ onRead }: { onRead: (uid: string) => void }) {
     return () => { clearInterval(t); void api('POST', `/chargers/${wait}/read-tag`, { cancel: true }).catch(() => {}); };
   }, [wait]);
   useEvents((e) => { if (e.type === 'tag-read' && e.charger === wait) { setWait(null); setDone(`Read ${e.uid}. The charger was told to refuse it, so nothing starts.`); onRead(e.uid); } });
-  const online: Any[] = data?.chargers.filter((c: Any) => c.link.online) ?? [], id = cid ?? online[0]?.id, name = online.find((c) => c.id === wait)?.name;
-  if (data && !online.length) return <p class="hint">To read the UID from a card, a charger must be online.</p>;
+  const all: Any[] = data?.chargers ?? [], online = all.filter((c) => c.link.online), id = online.some((c) => c.id === cid) ? cid : online[0]?.id, name = all.find((c) => c.id === wait)?.name;
+  if (!data) return null;
+  if (!all.length) return <p class="hint">To read the UID from a card, add a charger first.</p>;
   return <div class="read-card">{wait !== null ? <><p role="status"><strong>Tap the card on {name ?? 'the charger'} now.</strong> {left} s left</p><button type="button" class="btn-plain" onClick={() => setWait(null)}>Cancel</button></>
-    : <>{online.length > 1 && <select class="input" aria-label="Charger to read from" value={id} onChange={(e) => setCid(Number(e.currentTarget.value))}>{online.map((c) => <option value={c.id}>{c.name}</option>)}</select>}
+    : <><Field label="Read the card on"><select class="input" value={id ?? ''} disabled={!online.length} onChange={(e) => setCid(Number(e.currentTarget.value))}>{!online.length && <option value="">No charger is online</option>}{all.map((c) => <option value={c.id} disabled={!c.link.online} selected={c.id === id}>{c.name}{c.link.online ? '' : ' (offline)'}</option>)}</select></Field>
       <Button disabled={!id} onClick={async () => { setDone(''); await api('POST', `/chargers/${id}/read-tag`, {}); setWait(id); }}>Read from charger</Button>{done && <p class="hint" role="status">{done}</p>}</>}</div>;
 }
 
