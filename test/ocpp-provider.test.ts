@@ -308,3 +308,17 @@ test('a new key from the provider changes the login there, not the one of the ch
   await new Charger(app, `${u.name}/CP1`, { password: 'charger pass 2' }).connect();
   assert.ok(!JSON.stringify(await u.ok('GET', '/api/logs?limit=500')).includes('new secret'));
 });
+
+test('a refused boot is remembered across reconnects and restarts', async () => {
+  const { u, p, c } = await setup(); p.on.BootNotification = () => ({ status: 'Pending', currentTime: 'x', interval: 3600 });
+  await c.call('BootNotification', BOOT); assert.equal(await c.auth('GOOD'), 'Invalid');
+  const boots = () => p.of('BootNotification').length, n = boots(), asked = p.of('Authorize').length;
+  c.close(); await until(() => p.closed); await c.connect();
+  assert.equal(await c.auth('GOOD'), 'Invalid'); await until(() => boots() === n + 1, 'the repeated boot');
+  await app.halt(); await app.boot(); await c.connect(); await until(() => p.connections === 3);
+  assert.equal(await c.auth('GOOD'), 'Invalid'); await until(() => boots() === n + 2, 'the boot after the restart');
+  assert.equal((await linkOf(u)).link.providerRefused, 'Pending'); assert.equal(p.of('Authorize').length, asked);
+  p.on.BootNotification = () => ({ status: 'Accepted', currentTime: 'x', interval: 60 });
+  c.close(); await until(() => p.closed); await c.connect(); assert.equal(await c.auth('GOOD'), 'Accepted'); // waits for the boot
+  c.close(); await until(() => p.closed); await c.connect(); await c.call('Heartbeat'); await sleep(2300); assert.equal(boots(), n + 3);
+});

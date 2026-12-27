@@ -21,6 +21,8 @@ export interface ChargerRow {
   id: number; user_id: number; identity: string; name: string; password: string | null;
   provider_enabled: boolean; provider_url: string | null; provider_identity: string | null; provider_password: string | null;
   tariff_id: number | null; last_boot: any; mask_local: boolean; config: ChargerConfig | null;
+  /** 'unseen' when the provider has not heard the last boot, 'Pending' or 'Rejected' when it did not accept it. */
+  provider_boot: string | null;
 }
 /** What the charger told about itself: its settings, and which commands it turned out to support. */
 export interface ChargerConfig { at: string; firmware: string | null; keys: { key: string; value: string | null; readonly: boolean }[]; supports: Record<string, boolean> }
@@ -54,7 +56,11 @@ export class Link {
   private bootTimer: NodeJS.Timeout | undefined;
   private syncTimer: NodeJS.Timeout | undefined;
   private retries = 0;
-  private bootUnseen = false;
+  /** Set from the moment the provider is connected until it heard a boot that it missed. Other messages wait for it. */
+  private booting: { over: Promise<void>; end: () => void } | null = null;
+  private spoke = false;
+  /** Whether a boot from the charger is on its way to the provider, which makes a repeat pointless. */
+  private bootComing = false;
   private chain: Promise<void> = Promise.resolve();
   private syncing: Promise<void> | null = null;
   private pendingStarts: PendingStart[] = [];
@@ -71,7 +77,7 @@ export class Link {
   constructor(row: ChargerRow) { this.row = row; this.supports = { ...row.config?.supports }; }
 
   get online() { return this.peer?.open ?? false; }
-  private get usable() { return this.provider?.open === true && this.providerState === 'connected' && !this.providerRefused; }
+  private get usable() { return this.provider?.open === true && this.providerState === 'connected' && !this.providerRefused && !this.booting; }
   status() {
     return { online: this.online, provider: this.row.provider_enabled ? this.providerState : 'off', providerRefused: this.providerRefused, providerError: this.providerError };
   }
@@ -94,13 +100,14 @@ export class Link {
     const peer: Peer = new Peer(ws, {
       log: (dir, kind, action, id, payload) => logFrame({ user_id: this.row.user_id, charger_id: this.row.id, peer: 'charger', dir, kind, action, msg_id: id, payload }),
       call: (id, action, payload, raw) => {
+        this.spoke = true;
         this.chain = this.chain.then(() => this.fromCharger(peer, id, action, payload, raw)).catch((e) => {
           console.error(`Charger ${this.row.id} ${action}:`, e);
           peer.error(id, 'InternalError', 'The message could not be processed');
         });
       },
     });
-    this.peer = peer;
+    this.peer = peer; this.spoke = false;
     this.alive = Date.now();
     const touch = () => { this.alive = Date.now(); this.touch(); };
     ws.on('message', touch); ws.on('pong', touch); ws.on('ping', touch);
@@ -136,14 +143,24 @@ export class Link {
   reload(row: ChargerRow) {
     const b = this.row, moved = (['provider_enabled', 'provider_url', 'provider_identity', 'provider_password'] as const).some((k) => b[k] !== row[k]);
     const drop = b.password !== row.password || b.identity !== row.identity;
-    this.row = { ...row, config: b.config ?? row.config };
+    this.row = { ...row, config: b.config ?? row.config, provider_boot: b.provider_boot };
+    if (moved) this.noteBoot(row.provider_enabled && row.last_boot ? 'unseen' : null);
     if (drop) this.disconnect(1000, 'Settings changed');
-    else if (moved && this.online) { this.closeProvider(); this.bootUnseen = Boolean(row.last_boot); this.connectProvider(); }
+    else if (moved && this.online) { this.closeProvider(); this.connectProvider(); }
     if (!drop && b.mask_local !== row.mask_local) void this.remask().catch((e) => console.error('Provider status:', e));
   }
 
+  /** Kept across reconnects and restarts, because the provider's answer counts until the next boot. */
+  private noteBoot(state: string | null) {
+    if (this.row.provider_boot === state) return;
+    this.row.provider_boot = state;
+    const write = () => sql`update chargers set provider_boot = ${this.row.provider_boot} where id = ${this.row.id}`;
+    this.saving = this.saving.then(write, write).catch((e) => console.error('Boot state:', e));
+  }
+  private bootOver() { this.booting?.end(); this.booting = null; }
+
   private closeProvider() {
-    clearTimeout(this.retryTimer); clearTimeout(this.bootTimer); clearTimeout(this.syncTimer);
+    clearTimeout(this.retryTimer); clearTimeout(this.bootTimer); clearTimeout(this.syncTimer); this.bootOver();
     const p = this.provider;
     this.provider = null; this.providerState = 'off'; this.providerRefused = null; this.providerError = null; this.retries = 0;
     if (p) { p.ws.close(); setTimeout(() => p.ws.terminate(), 3000).unref(); }
@@ -157,7 +174,7 @@ export class Link {
         if (this.provider !== peer) return done();
         const wasUp = this.providerState === 'connected';
         this.provider = null; this.providerState = 'down'; this.providerRefused = null; this.providerError = message;
-        clearTimeout(this.bootTimer); clearTimeout(this.syncTimer);
+        clearTimeout(this.bootTimer); clearTimeout(this.syncTimer); this.bootOver();
         done(); this.changed();
         if (this.retries === 3) notify(this.row.user_id, 'provider_down', { subject: `Provider unreachable for ${this.row.name}`, lines: [`The provider backend of ${this.row.name} cannot be reached: ${message}.`, 'Saved local tags still work. Other tags are refused until it is back.'] });
         const delay = Math.min(300_000, config.ocpp.providerRetryMs * 2 ** Math.min(this.retries++, 6)) * (0.8 + Math.random() * 0.4);
@@ -192,9 +209,15 @@ export class Link {
       ws.on('open', () => {
         if (this.provider !== peer) return ws.close();
         this.providerState = 'connected'; this.providerError = null; this.retries = 0;
+        const missed = this.bootComing ? null : this.row.provider_boot;
+        if (missed) {
+          this.providerRefused = missed === 'unseen' ? null : missed;
+          let end!: () => void; this.booting = { over: new Promise((r) => { end = r; }), end };
+        }
         done(); this.changed();
-        if (this.bootUnseen) void this.replayBoot();
+        if (missed && this.spoke) void this.replayBoot();
         // Give a freshly connected charger a moment to send its own BootNotification first.
+        else if (missed) this.syncTimer = setTimeout(() => void this.replayBoot(), 2000);
         else this.syncTimer = setTimeout(() => void this.sync(), 2000);
       });
     });
@@ -203,16 +226,16 @@ export class Link {
   /** Repeats the last BootNotification when the provider has not seen or not yet accepted it. */
   private async replayBoot() {
     const p = this.provider;
-    if (!p?.open || !this.row.last_boot) return;
+    if (!p?.open || !this.row.last_boot) return this.bootOver();
     try {
       const a = await p.call('BootNotification', this.row.last_boot, { timeout: config.ocpp.providerTimeoutMs });
       if (this.provider === p) this.bootAnswered(a.payload);
-    } catch { if (this.provider === p) this.bootTimer = setTimeout(() => void this.replayBoot(), 60_000); }
+    } catch { if (this.provider === p) { this.bootOver(); this.bootTimer = setTimeout(() => void this.replayBoot(), 60_000); } }
   }
   private bootAnswered(answer: any) {
     const status = answer?.status;
-    this.bootUnseen = false;
     this.providerRefused = status === 'Pending' || status === 'Rejected' ? status : null;
+    this.noteBoot(this.providerRefused); this.bootOver();
     clearTimeout(this.bootTimer);
     if (this.providerRefused) {
       const wait = Math.min(3600, Math.max(5, int(answer.interval, 60) || 60));
@@ -303,8 +326,10 @@ export class Link {
 
   // ---- charger to provider ----
 
+  /** Until the provider is connected, or could not be, and has heard about the last boot. */
+  private async ready() { await this.firstAttempt; await this.booting?.over; }
   private async forward(id: unknown, action: string, payload: unknown, raw?: string): Promise<Answer> {
-    await this.firstAttempt;
+    await this.ready();
     if (!this.usable) throw new NoAnswer('Provider not available');
     return this.provider!.call(action, payload, { timeout: config.ocpp.providerTimeoutMs, raw, id: String(id) });
   }
@@ -324,7 +349,7 @@ export class Link {
   }
   /** Transaction messages must reach the provider, in order, even if it is down now. */
   private async deliver(peer: Peer, id: unknown, action: string, payload: any, raw: string, session: Session | null, durable: boolean) {
-    await this.firstAttempt;
+    await this.ready();
     const mapped = session && session.provider_tx_id !== session.tx_id;
     if (this.usable && !(await this.queueEmpty())) await Promise.race([this.sync(), new Promise((r) => setTimeout(r, 5000))]);
     if (this.usable && (await this.queueEmpty()) && !(session && session.provider_tx_id == null)) {
@@ -366,7 +391,11 @@ export class Link {
       firmware: text(p.firmwareVersion), last_boot: sql.json(p),
     } as any)} where id = ${this.row.id}`;
     this.changed();
-    clearTimeout(this.syncTimer);
+    // This one takes the place of any earlier boot.
+    if (this.row.provider_enabled) this.noteBoot('unseen');
+    this.bootComing = true;
+    try { await this.firstAttempt; } finally { this.bootComing = false; }
+    clearTimeout(this.syncTimer); clearTimeout(this.bootTimer); this.bootOver();
     const accept = (interval: number) => peer.result(id, { status: 'Accepted', currentTime: new Date().toISOString(), interval });
     this.providerRefused = null; // let this boot through even if an earlier one was refused
     try {
@@ -376,7 +405,6 @@ export class Link {
       if (this.providerRefused) accept(config.ocpp.heartbeatSeconds); else peer.relay(id, 'result', a.raw);
     } catch (e) {
       if (!(e instanceof CallError || e instanceof NoAnswer)) throw e;
-      this.bootUnseen = this.row.provider_enabled;
       if (this.provider?.open) this.bootTimer = setTimeout(() => void this.replayBoot(), 60_000);
       accept(config.ocpp.heartbeatSeconds);
     }
@@ -492,7 +520,7 @@ export class Link {
       return;
     }
 
-    await this.firstAttempt;
+    await this.ready();
     if (this.usable && !(await this.queueEmpty())) await Promise.race([this.sync(), new Promise((x) => setTimeout(x, 5000))]);
     if (this.usable && (await this.queueEmpty())) {
       try {

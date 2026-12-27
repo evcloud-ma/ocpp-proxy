@@ -143,6 +143,9 @@ create index on api_keys (user_id);
 `, `
 -- The user's own texts in the PDF report.
 alter table users add column report_header text not null default '', add column report_notes text not null default '';
+`, `
+-- What the provider still has to hear or said about the last boot: 'unseen', 'Pending' or 'Rejected'. Null when it accepted it.
+alter table chargers add column provider_boot text;
 `];
 
 export async function migrate() {
