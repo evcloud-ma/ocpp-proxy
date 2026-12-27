@@ -4,7 +4,7 @@ import { BlockList, isIP } from 'node:net';
 import { lookup as dnsLookup } from 'node:dns';
 import { WebSocket, WebSocketServer } from 'ws';
 import { config } from '../config.ts';
-import { decrypt, verifyPassword } from '../crypto.ts';
+import { decrypt, encrypt, hashPassword, verifyPassword } from '../crypto.ts';
 import { sql } from '../db.ts';
 import { emit } from '../events.ts';
 import { Failure, Limiter } from '../http.ts';
@@ -33,6 +33,8 @@ interface Resolved { route: 'local' | 'provider'; status: string; tag: Tag | nul
 const same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
 const int = (v: unknown, d = 0) => { const n = Number(v); return Number.isFinite(n) ? Math.trunc(n) : d; };
 const num = (v: unknown) => { const n = Number.parseFloat(String(v)); return Number.isFinite(n) ? n : null; };
+/** The setting that holds the password a charger signs in with. */
+const isLoginKey = (key: unknown) => typeof key === 'string' && key.toLowerCase() === 'authorizationkey';
 const SECRET = /authorizationkey|password|secret/i;
 /** States that say a connector is in use. Free and faulty connectors are always reported as they are. */
 const IN_USE = new Set(['Preparing', 'Charging', 'SuspendedEV', 'SuspendedEVSE', 'Finishing']);
@@ -554,6 +556,14 @@ export class Link {
   private async fromProvider(provider: Peer, id: unknown, action: string, p: any, raw: string) {
     const peer = this.peer;
     if (!peer?.open) return provider.error(id, 'InternalError', 'The charger is offline');
+    // There are two logins: the charger's here, and ours at the provider. The provider can only mean its own.
+    if (action === 'ChangeConfiguration' && isLoginKey(p.key)) {
+      if (typeof p.value !== 'string' || !p.value || p.value.length > 200) return provider.result(id, { status: 'Rejected' });
+      this.row.provider_password = encrypt(p.value);
+      await sql`update chargers set provider_password = ${this.row.provider_password} where id = ${this.row.id}`;
+      this.changed();
+      return provider.result(id, { status: 'Accepted' });
+    }
     let forwardRaw: string | undefined = raw, pending: PendingStart | null = null;
     if (action === 'RemoteStartTransaction' && p.idTag) {
       pending = { idTag: String(p.idTag), connectorId: p.connectorId ?? null, route: 'provider', source: 'provider', until: Date.now() + 180_000 };
@@ -585,8 +595,16 @@ export class Link {
     try {
       const { payload: answer } = await this.peer.call(action, payload, { timeout: config.ocpp.chargerTimeoutMs });
       this.learn(action, answer);
+      if (action === 'ChangeConfiguration' && /^(Accepted|RebootRequired)$/.test(String(answer.status))) await this.newLogin(payload as any);
       return answer;
     } catch (e) { this.learn(action, e); throw e; }
+  }
+
+  /** The owner gave the charger another password. It uses it from its next connection on, so it has to be known here too. */
+  private async newLogin(p: { key?: unknown; value?: unknown }) {
+    if (!isLoginKey(p.key) || typeof p.value !== 'string' || !p.value || !this.row.password) return;
+    this.row.password = await hashPassword(p.value);
+    await sql`update chargers set password = ${this.row.password} where id = ${this.row.id}`;
   }
 
   // ---- reading a card ----

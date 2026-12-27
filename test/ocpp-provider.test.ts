@@ -293,3 +293,18 @@ test('queued messages survive a server restart', async () => {
   assert.equal(p.of('StopTransaction')[0]!.payload.meterStop, 750);
   await sleep(100); assert.equal(p.of('StopTransaction').length, 1);
 });
+
+test('a new key from the provider changes the login there, not the one of the charger', async () => {
+  const { u, p, id, c } = await setup({ password: 'charger pass', charger: { provider_password: 'old secret' } });
+  assert.deepEqual((await p.call('ChangeConfiguration', { key: 'authorizationKey', value: 'new secret' })).payload, { status: 'Accepted' });
+  assert.equal((await p.call('ChangeConfiguration', { key: 'AuthorizationKey', value: '' })).payload.status, 'Rejected');
+  assert.equal(c.of('ChangeConfiguration').length, 0); assert.equal(p.connections, 1);
+  await p.down(); await p.listen(); await until(() => p.connections === 2);
+  assert.equal(Buffer.from(p.auth!.slice(6), 'base64').toString(), 'CP1:new secret');
+  // Changed by the owner, it is the charger's own.
+  c.on.ChangeConfiguration = () => ({ status: 'Accepted' });
+  await u.ok('POST', `/api/chargers/${id}/config`, { key: 'AuthorizationKey', value: 'charger pass 2' });
+  await assert.rejects(new Charger(app, `${u.name}/CP1`, { password: 'charger pass' }).connect(), /401/);
+  await new Charger(app, `${u.name}/CP1`, { password: 'charger pass 2' }).connect();
+  assert.ok(!JSON.stringify(await u.ok('GET', '/api/logs?limit=500')).includes('new secret'));
+});
