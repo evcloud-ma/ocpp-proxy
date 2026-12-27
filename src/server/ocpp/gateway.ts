@@ -30,7 +30,9 @@ export interface ChargerRow {
 /** What the charger told about itself: its settings, and which commands it turned out to support. */
 export interface ChargerConfig { at: string; firmware: string | null; keys: { key: string; value: string | null; readonly: boolean }[]; supports: Record<string, boolean> }
 
-type Purpose = 'TxDefaultProfile' | 'TxProfile';
+/** This app's own profiles in the charger, by number: the lasting limit, the limit of the running session, and its pause. */
+const PROFILES = { lasting: 7_000_001, session: 7_000_002, pause: 7_000_003 };
+type Profile = keyof typeof PROFILES;
 interface Tag { id: number; uid: string; name: string; route: 'local' | 'provider'; enabled: boolean; expires_at: Date | null; tariff_id: number | null }
 interface PendingStart { idTag: string; connectorId: number | null; route: 'local' | 'provider'; source: 'app' | 'provider'; until: number }
 interface Resolved { route: 'local' | 'provider'; status: string; tag: Tag | null; pending: PendingStart | null }
@@ -793,7 +795,8 @@ export class Link {
    * Changes the current limit or the phases, or pauses the running session. Returns why it failed, or null.
    * The charger keeps the result; this app only passes it on and shows what the charger reports.
    * A lasting limit is a TxDefaultProfile. The running session also gets a TxProfile, because some chargers
-   * only look at the default when a session starts. A pause is only ever part of the session's own profile, which ends with it.
+   * only look at the default when a session starts. A pause is another TxProfile, one level above, so that lifting it
+   * brings the session's own limit back. Both end with the session.
    */
   setLimits(connector: number, change: { limit_a?: number | null; phases?: 1 | 3; paused?: true }): Promise<{ refused: string | null; limit_a?: number; phases?: number }> {
     return this.oneByOne(async () => {
@@ -802,18 +805,19 @@ export class Link {
       const s = await this.activeOn(connector), results: string[] = [];
       if (change.paused) {
         if (!s) return { refused: 'No session is running on this connector.' };
-        results.push(await this.setProfile(connector, 'TxProfile', 0, s));
+        results.push(await this.setProfile(connector, 'pause', 0, s));
       } else if (change.limit_a === null) {
-        await this.clearProfile(connector, 'TxProfile'); await this.clearProfile(connector, 'TxDefaultProfile');
+        await this.clearProfile(connector, 'session'); await this.clearProfile(connector, 'lasting');
       } else {
         // One profile carries both values, so the one that is not being changed is taken from what the charger reports.
         // When it does not say, only a person knows: a guess could give a cable more than it can take.
         const amps = change.limit_a ?? await this.ampsOffered(s), phases = change.phases ?? await this.phasesUsed(s);
         if (!amps) return { refused: 'Choose the charging current together with the phases. The charger does not report the current it offers now.' };
         if (!phases && (this.watts || !/^false$/i.test(this.setting('ConnectorSwitch3to1PhaseSupported') ?? ''))) return { refused: 'Choose the phases together with the charging current. The charger does not report which ones are in use now.' };
-        results.push(await this.setProfile(connector, 'TxDefaultProfile', amps, s, phases));
-        // A session that is on hold stays on hold: the limit counts from the moment it resumes.
-        if (s && k.status !== 'SuspendedEVSE') results.push(await this.setProfile(connector, 'TxProfile', amps, s, phases));
+        results.push(await this.setProfile(connector, 'lasting', amps, s, phases));
+        // A session that is on hold stays on hold: the limit counts from the moment it resumes. Without a second level the
+        // limit would take the place of the pause.
+        if (s && (k.status !== 'SuspendedEVSE' || this.topLevel)) results.push(await this.setProfile(connector, 'session', amps, s, phases));
         this.reportSoon(connector, s);
         return { refused: this.refusal(results), limit_a: amps, ...(phases ? { phases } : {}) };
       }
@@ -825,10 +829,10 @@ export class Link {
   async resume(connector: number): Promise<{ refused: string | null; released: boolean }> {
     const s = await this.activeOn(connector);
     if (!s) return { refused: 'No session is running on this connector.', released: false };
-    // Lifting the session's own profile brings back the lasting limit that the charger keeps.
-    if (await this.oneByOne(() => this.clearProfile(connector, 'TxProfile')) && await this.released(connector)) { this.reportSoon(connector, s); return { refused: null, released: true }; }
+    // Lifting the pause brings back the limits that the charger keeps.
+    if (await this.oneByOne(() => this.clearProfile(connector, 'pause')) && await this.released(connector)) { this.reportSoon(connector, s); return { refused: null, released: true }; }
     // The charger paused by itself: ask outright for the current it last offered in this session.
-    const refused = this.refusal([await this.oneByOne(async () => this.setProfile(connector, 'TxProfile', await this.ampsOffered(s) ?? 6, s, await this.phasesUsed(s)))]);
+    const refused = this.refusal([await this.oneByOne(async () => this.setProfile(connector, 'session', await this.ampsOffered(s) ?? 6, s, await this.phasesUsed(s)))]);
     const released = !refused && await this.released(connector);
     this.reportSoon(connector, s);
     return { refused, released };
@@ -867,14 +871,26 @@ export class Link {
     this.limiting = run.catch(() => {});
     return run;
   }
-  private profileId(connector: number, purpose: Purpose) { return (purpose === 'TxDefaultProfile' ? 7_000_001 : 7_000_002) + connector * 10; }
-  private async setProfile(connector: number, purpose: Purpose, amps: number, s: Session | null, phases?: number): Promise<string> {
+  /** The highest stack level the charger allows, or null when it does not say. */
+  private get topLevel() { const v = this.setting('ChargeProfileMaxStackLevel'); return v === null || !/^\s*\d+/.test(v) ? null : int(Number.parseInt(v)); }
+  /** The levels to try. The pause is above the session's limit; a higher level wins. */
+  private levels(which: Profile): number[] {
+    const top = this.topLevel;
+    if (top === null) return which === 'pause' ? [1, 0] : [0];
+    return [which === 'session' ? Math.max(0, top - 1) : top];
+  }
+  private async setProfile(connector: number, which: Profile, amps: number, s: Session | null, phases?: number): Promise<string> {
+    let status = 'NotSupported';
+    for (const level of this.levels(which)) if ((status = await this.setProfileAt(level, connector, which, amps, s, phases)) !== 'Rejected') break;
+    return status;
+  }
+  private async setProfileAt(level: number, connector: number, which: Profile, amps: number, s: Session | null, phases?: number): Promise<string> {
     const watts = this.watts;
     let status = 'NotSupported';
     for (const kind of ['Absolute', 'Relative']) {
       const profile = {
-        chargingProfileId: this.profileId(connector, purpose), ...(purpose === 'TxProfile' ? { transactionId: s!.tx_id } : {}), stackLevel: Math.max(0, int(this.setting('ChargeProfileMaxStackLevel'))),
-        chargingProfilePurpose: purpose, chargingProfileKind: kind,
+        chargingProfileId: PROFILES[which] + connector * 10, ...(which === 'lasting' ? {} : { transactionId: s!.tx_id }), stackLevel: level,
+        chargingProfilePurpose: which === 'lasting' ? 'TxDefaultProfile' : 'TxProfile', chargingProfileKind: kind,
         chargingSchedule: {
           ...(kind === 'Absolute' ? { startSchedule: new Date(Date.now() - 60_000).toISOString() } : {}), chargingRateUnit: watts ? 'W' : 'A',
           chargingSchedulePeriod: [{ startPeriod: 0, limit: watts ? amps * 230 * (phases ?? 3) : amps, ...(phases ? { numberPhases: phases } : {}) }],
@@ -886,8 +902,8 @@ export class Link {
     return status;
   }
   /** Removes one of this app's own profiles. False when the charger did not have it. */
-  private async clearProfile(connector: number, purpose: Purpose): Promise<boolean> {
-    try { return (await this.command('ClearChargingProfile', { id: this.profileId(connector, purpose) })).status === 'Accepted'; } catch (e) { if (!(e instanceof CallError)) throw e; return false; }
+  private async clearProfile(connector: number, which: Profile): Promise<boolean> {
+    try { return (await this.command('ClearChargingProfile', { id: PROFILES[which] + connector * 10 })).status === 'Accepted'; } catch (e) { if (!(e instanceof CallError)) throw e; return false; }
   }
   private refusal(results: string[]): string | null {
     if (!results.length || results.includes('Accepted')) return null;

@@ -105,10 +105,22 @@ test('pausing and resuming', async () => {
   assert.equal((await limits({ paused: true })).status, 409); assert.equal((await limits({ paused: false })).status, 409); // no session
   await offer(c, (await c.start('AABB')).payload.transactionId, 16, [15, 15, 15]); await limits({ limit_a: 16 }); await limits({ paused: true }); await c.status(1, 'SuspendedEVSE');
   assert.deepEqual([profiles().at(-1).chargingProfilePurpose, period(profiles().at(-1)).limit], ['TxProfile', 0]);
-  // A new limit during a pause does not end the pause.
+  // This charger did not name a second level, so a new limit during a pause has to wait, or it would end the pause.
   await limits({ limit_a: 12 }); assert.deepEqual([profiles().at(-1).chargingProfilePurpose, period(profiles().at(-1)).limit], ['TxDefaultProfile', 12]);
   const n = profiles().length; c.on.ClearChargingProfile = () => { setTimeout(() => void c.status(1, 'Charging'), 100); return { status: 'Accepted' }; };
   assert.deepEqual((await limits({ paused: false })).body, { ok: true, released: true }); assert.equal(profiles().length, n); // the lasting limit in the charger counts again
+});
+
+test('a pause has a profile of its own, so the limit of the session outlives it', async () => {
+  const installed = new Map<number, any>(), { c, known, limits } = await setup((c) => {
+    c.on.GetConfiguration = listing({ ChargeProfileMaxStackLevel: ['5', true] });
+    c.on.SetChargingProfile = (p) => { const x = p.csChargingProfiles; for (const [id, y] of installed) if (y.stackLevel === x.stackLevel && y.chargingProfilePurpose === x.chargingProfilePurpose) installed.delete(id); installed.set(x.chargingProfileId, x); return { status: 'Accepted' }; };
+    c.on.ClearChargingProfile = (p) => ({ status: installed.delete(p.id) ? 'Accepted' : 'Unknown' });
+  }); await known();
+  const own = () => [...installed.values()].filter((x) => x.chargingProfilePurpose === 'TxProfile').sort((a, b) => b.stackLevel - a.stackLevel).map((x) => [x.stackLevel, period(x).limit, period(x).numberPhases]);
+  await offer(c, (await c.start('AABB')).payload.transactionId, 16, [15, 0, 0]); await limits({ limit_a: 10, phases: 1 }); await limits({ paused: true }); assert.deepEqual(own(), [[5, 0, undefined], [4, 10, 1]]);
+  await c.status(1, 'SuspendedEVSE'); await limits({ limit_a: 8 }); assert.deepEqual(own(), [[5, 0, undefined], [4, 8, 1]]); // still on hold, at another limit
+  setTimeout(() => void c.status(1, 'Charging'), 100); assert.equal((await limits({ paused: false })).body.released, true); assert.deepEqual(own(), [[4, 8, 1]]); assert.equal(installed.size, 2);
 });
 
 test('resuming a session that the charger paused by itself', async () => {
