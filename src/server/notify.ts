@@ -4,7 +4,7 @@ import { sendMail, type Mail } from './mail.ts';
 
 /** Email notifications and whether each is on for users who never changed it. */
 export const NOTIFICATIONS = {
-  offline_in_session: true, fault: true, session_start: false, session_stop: false, charger_offline: false, provider_down: false,
+  offline_in_session: true, fault: true, session_start: false, session_stop: false, charger_offline: false, provider_down: false, charger_replaced: true,
 } as const;
 export type Notification = keyof typeof NOTIFICATIONS;
 

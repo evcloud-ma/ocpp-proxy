@@ -48,7 +48,7 @@ export function ChargerForm({ c, identity, onClose, saved }: { c?: Any; identity
       }}>
         <div class="field-row"><Field label="Name"><input class="input" name="name" defaultValue={c?.name ?? identity ?? ''} required maxLength={80} /></Field>
           <Field label="Charger ID" hint="The last part of the address the charger connects to."><input class="input mono" name="identity" defaultValue={c?.identity ?? identity ?? ''} required maxLength={64} /></Field></div>
-        {!c || pw || !c.has_password ? <Field label="Charger password (optional)" hint="Basic authentication. Leave it empty if the charger does not support it."><input class="input" name="password" type="text" autocomplete="off" minLength={8} /></Field>
+        {!c || pw || !c.has_password ? <Field label="Charger password (optional)" hint="Recommended if the charger supports basic authentication. Without it, anyone who knows the charger’s address can connect in its place."><input class="input" name="password" type="text" autocomplete="off" minLength={8} /></Field>
           : <p class="small">This charger has a password. <button type="button" class="btn-plain" onClick={() => setPw(true)}>Change or remove it</button></p>}
         <Field label="Tariff for local tags"><select class="input" name="tariff_id" defaultValue={c?.tariff_id ?? ''}><option value="">No price</option>{tariffs.map((t) => <option value={t.id} selected={t.id === c?.tariff_id}>{t.name}</option>)}</select></Field>
         <label class="check"><input type="checkbox" checked={fwd} onChange={(e) => setFwd(e.currentTarget.checked)} /><span>Forward to an OCPP provider<span class="sub">Tags you have not saved are checked and billed there.</span></span></label>
@@ -118,7 +118,7 @@ export function Charger({ id, me }: { id: number; me: Any }) {
       {!c.connected_at && !c.last_seen_at && <p class="notice" style="margin-bottom:2rem"><strong>Waiting for the first connection</strong>Enter the address below in the charger’s OCPP settings, then restart it.</p>}
       <Connectors c={c} active={active} open onStart={(connector) => setDialog({ start: true, connector })} />
       <dl class="facts block">
-        <div><dt>Address</dt><dd class="mono">{url}</dd></div>
+        <div><dt>Address</dt><dd><span class="mono">{url}</span>{!c.has_password && <span class="sub">No password: anyone who knows this address can connect as this charger. Set one here and in the charger, if it supports it.</span>}</dd></div>
         <div><dt>Last seen</dt><dd>{c.link.online ? 'Connected now' : ago(c.last_seen_at)}{c.secure === false && c.last_seen_at && <span class="sub">Unencrypted (ws://)</span>}</dd></div>
         <div><dt>Model</dt><dd>{[c.vendor, c.model].filter(Boolean).join(' ') || 'Not reported yet'}</dd></div>
         <div><dt>Serial number and firmware</dt><dd>{[c.serial, c.firmware].filter(Boolean).join(', ') || 'Not reported yet'}</dd></div>

@@ -113,9 +113,9 @@ export class Endpoint {
 export const BOOT = { chargePointVendor: 'Sim', chargePointModel: 'S1', chargePointSerialNumber: 'SN1', firmwareVersion: '1.0' };
 export class Charger extends Endpoint {
   app: App; path: string; opts: any;
-  constructor(app: App, path: string, opts: { password?: string; user?: string; protocols?: string[] } = {}) { super(); this.app = app; this.path = path; this.opts = opts; this.on.RemoteStartTransaction = () => ({ status: 'Accepted' }); this.on.RemoteStopTransaction = () => ({ status: 'Accepted' }); }
+  constructor(app: App, path: string, opts: { password?: string; user?: string; protocols?: string[]; from?: string } = {}) { super(); this.app = app; this.path = path; this.opts = opts; this.on.RemoteStartTransaction = () => ({ status: 'Accepted' }); this.on.RemoteStopTransaction = () => ({ status: 'Accepted' }); }
   async connect() {
-    const ws = new WebSocket(`ws://127.0.0.1:${this.app.port}/ws/${this.path}`, this.opts.protocols ?? ['ocpp1.6'], { ...(this.opts.password !== undefined ? { auth: `${this.opts.user ?? 'CP1'}:${this.opts.password}` } : {}) });
+    const ws = new WebSocket(`ws://127.0.0.1:${this.app.port}/ws/${this.path}`, this.opts.protocols ?? ['ocpp1.6'], { ...(this.opts.from ? { headers: { 'x-real-ip': this.opts.from } } : {}), ...(this.opts.password !== undefined ? { auth: `${this.opts.user ?? 'CP1'}:${this.opts.password}` } : {}) });
     this.bind(ws);
     await new Promise<void>((res, rej) => { ws.once('open', () => res()); ws.once('error', rej); });
     return this;

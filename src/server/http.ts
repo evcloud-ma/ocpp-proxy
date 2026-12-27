@@ -11,6 +11,8 @@ export class Limiter {
     c.n++;
     return () => { c.n = Math.max(0, c.n - 1); };
   }
+  /** Whether the next attempt would be refused. Counts nothing. */
+  full(key: string, max: number) { const c = this.seen.get(key); return c !== undefined && c.until >= Date.now() && c.n >= max; }
   private trim(now: number) {
     if (this.seen.size < 10_000) return;
     for (const [k, c] of this.seen) if (c.until < now) this.seen.delete(k);

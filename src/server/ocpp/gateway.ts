@@ -64,6 +64,7 @@ export class Link {
   private limiting: Promise<unknown> = Promise.resolve();
   private seenAt = 0;
   private alive = 0;
+  private from = '';
 
   constructor(row: ChargerRow) { this.row = row; this.supports = { ...row.config?.supports }; }
 
@@ -76,10 +77,18 @@ export class Link {
 
   // ---- connections ----
 
-  async attach(ws: WebSocket, secure: boolean) {
-    const old = this.peer;
+  async attach(ws: WebSocket, secure: boolean, from: string) {
+    const old = this.peer, before = this.from;
     this.closeProvider();
-    if (old?.open) { old.ws.close(1000, 'Replaced by a new connection'); setTimeout(() => old.ws.terminate(), 3000).unref(); }
+    this.from = from;
+    if (old?.open) {
+      logFrame({ user_id: this.row.user_id, charger_id: this.row.id, peer: 'charger', dir: 'in', kind: 'invalid', action: null, msg_id: null, payload: `Connection replaced: a new one from ${from} took the place of the one from ${before}` });
+      // A charger that lost its line comes back while its old connection only looks open. If the old side still answers, there are two.
+      if (from !== before) old.ws.once('close', (code) => {
+        if (code !== 1006) notify(this.row.user_id, 'charger_replaced', { subject: `${this.row.name} was replaced by another connection`, lines: [`A connection from ${from} took the place of ${this.row.name}, while the one from ${before} still worked.`, 'If this was not you, someone else may know the address of this charger. Set a charger password in its settings here and in the charger.'] });
+      });
+      old.ws.close(1000, 'Replaced by a new connection'); setTimeout(() => old.ws.terminate(), 3000).unref();
+    }
     const peer: Peer = new Peer(ws, {
       log: (dir, kind, action, id, payload) => logFrame({ user_id: this.row.user_id, charger_id: this.row.id, peer: 'charger', dir, kind, action, msg_id: id, payload }),
       call: (id, action, payload, raw) => {
@@ -823,7 +832,15 @@ export async function closeAll() { for (const l of links.values()) l.disconnect(
 export const SLUG = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
 export const IDENTITY = /^[\x21-\x7e]{1,64}$/;
 
-const attempts = new Limiter();
+const attempts = new Limiter(), unknown = new Limiter();
+const MAX_UNKNOWN = 30;
+/** Counts each unknown address of ours once per caller, so that a charger that is not added yet may keep trying. False when it tried too many. */
+function mayGuess(from: string, path: string) {
+  const first = unknown.take(`${from}|${path}`, 1, 600);
+  if (!first || unknown.take(from, MAX_UNKNOWN, 600)) return true;
+  first();
+  return false;
+}
 /** The address each charger last signed in from. It is never blocked by what others try. */
 const trusted = new Map<number, string>();
 
@@ -841,14 +858,18 @@ export async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: 
     const [root, slug, identity] = parts, from = String(req.headers['x-real-ip'] ?? req.socket.remoteAddress);
     if (root !== 'ws' || parts.length !== 3 || !SLUG.test(slug!.toLowerCase()) || !IDENTITY.test(identity!)) return refuse('404 Not Found');
     const [user] = await sql`select id from users where slug = ${slug!.toLowerCase()}`;
-    if (!user) return refuse('404 Not Found');
+    const strange = () => refuse(mayGuess(from, `${slug!.toLowerCase()}/${identity}`) ? '404 Not Found' : '429 Too Many Requests');
+    if (!user) return strange();
     const [row] = await sql<ChargerRow[]>`select * from chargers where user_id = ${user.id} and identity = ${identity!}`;
     if (!row) {
+      if (unknown.full(from, MAX_UNKNOWN)) return strange();
       const [{ n }] = await sql`select count(*)::int n from pending_chargers where user_id = ${user.id} and identity <> ${identity!}` as any;
       if (n < 20) await sql`insert into pending_chargers ${sql({ user_id: user.id, identity: identity! })} on conflict (user_id, identity) do update set attempts = pending_chargers.attempts + 1, last_at = now()`;
       emit(user.id, { type: 'pending' });
-      return refuse('404 Not Found');
+      return strange();
     }
+    // Only its address protects a charger without a password, so guessing must not find it either.
+    if (!row.password && trusted.get(row.id) !== from && unknown.full(from, MAX_UNKNOWN)) return refuse('429 Too Many Requests');
     if (row.password) {
       const undo = [attempts.take(`${from}|${row.id}`, 10, 300), trusted.get(row.id) === from ? () => {} : attempts.take(`all|${row.id}`, 100, 300)];
       if (undo.includes(null)) return refuse('429 Too Many Requests');
@@ -861,8 +882,8 @@ export async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: 
         return refuse('401 Unauthorized', 'WWW-Authenticate: Basic realm="ocpp"\r\n');
       }
       for (const f of undo) f!();
-      trusted.set(row.id, from);
     }
+    trusted.set(row.id, from);
     if (socket.destroyed) return;
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.on('error', () => {}); // without a listener, one invalid frame would end the whole process
@@ -872,7 +893,7 @@ export async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: 
         setTimeout(() => ws.terminate(), 3000).unref();
         return ws.close(1002, 'OCPP 1.6J is required');
       }
-      linkFor(row).attach(ws, req.headers['x-forwarded-proto'] === 'https').catch((e) => { console.error(e); ws.terminate(); });
+      linkFor(row).attach(ws, req.headers['x-forwarded-proto'] === 'https', from).catch((e) => { console.error(e); ws.terminate(); });
     });
   } catch (e) { console.error('Upgrade failed:', e); refuse('500 Internal Server Error'); }
 }

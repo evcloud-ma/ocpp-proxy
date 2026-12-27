@@ -64,6 +64,10 @@ export function apiRoutes(app: FastifyInstance) {
     if (!IDENTITY.test(set.identity) || set.identity.includes('/')) bad('The charger ID cannot contain spaces, slashes or accents.');
     if (typeof b.password === 'string') set.password = b.password ? await hashPassword(str(b.password, 'Charger password', 8, 100, false)) : null;
     if (typeof b.provider_password === 'string') set.provider_password = b.provider_password ? encrypt(str(b.provider_password, 'Provider password', 1, 200, false)) : null;
+    // The provider password is lent to whoever connects as the charger.
+    const open = set.password === undefined ? !old?.password : !set.password;
+    if (open && set.provider_password) bad('Set a charger password first. Without one, anyone who knows the address of this charger could use your provider account.');
+    if (set.password === null && old?.password && set.provider_password === undefined && old.provider_password) bad('Remove the provider password first. Without a charger password, anyone who knows the address of this charger could use your provider account.');
     if (set.provider_url) {
       let url: URL;
       try { url = new URL(set.provider_url); } catch { return bad('The provider address must start with ws:// or wss://.'); }

@@ -53,3 +53,31 @@ test('API keys can be revoked along with a password change or reset, and open st
   await u.ok('POST', '/api/auth/reset', { token: await token(), password: 'third horse!' }); assert.equal(await works(b), 200);
   await u.ok('POST', '/api/auth/reset', { token: await token(), password: 'fourth horse', revoke_keys: true }); assert.equal(await works(b), 401); await until(() => !sb.open);
 });
+
+test('a charger that is replaced from another address is reported, unless its line was dead', async () => {
+  const u = await app.user(), { id } = await u.charger(), at = (from: string) => new Charger(app, `${u.name}/CP1`, { from }).connect();
+  const about = () => mail.mails.filter((m) => m.to === `${u.name}@example.com`).length;
+  await at('192.0.2.1'); await at('192.0.2.1'); await sleep(200); assert.equal(about(), 0);
+  const last = await at('192.0.2.2'); await until(() => about() === 1, 'the email');
+  assert.match(mail.text(mail.mails.findIndex((m) => m.to.startsWith(u.name))), /192\.0\.2\.2[^]*192\.0\.2\.1/);
+  assert.equal((await u.ok('GET', `/api/logs?charger=${id}&text=replaced`)).length, 2);
+  (last.ws as any)._socket.pause(); await at('192.0.2.3'); await sleep(3300); assert.equal(about(), 1);
+});
+
+test('charger addresses cannot be found by trying', async () => {
+  const u = await app.user(); await u.charger(); const at = (id: string, from: string) => new Charger(app, `${u.name}/${id}`, { from }).connect().then(() => 'ok', (e) => String(e.message));
+  const a = '198.51.100.1', b = '198.51.100.2';
+  for (let i = 0; i < 40; i++) assert.match(await at('NEW', a), /404/); // one charger that is not added yet
+  assert.equal(await at('CP1', a), 'ok');
+  const tries = await Promise.all(Array.from({ length: 40 }, (_, i) => at(`X${i}`, a))); assert.equal(tries.filter((t) => t.includes('429')).length, 11);
+  assert.equal(await at('CP1', a), 'ok'); assert.match(await at('NEW', a), /404/); // both keep working
+  await Promise.all(Array.from({ length: 31 }, (_, i) => at(`X${i}`, b))); assert.match(await at('CP1', b), /429/);
+});
+
+test('a provider password needs a charger password', async () => {
+  const u = await app.user(), base = { name: 'G', identity: 'CP1', provider_enabled: true, provider_url: 'ws://127.0.0.1:9/ocpp' };
+  assert.match((await u.req('POST', '/api/chargers', { ...base, provider_password: 'secret' })).body.error, /charger password first/);
+  const { id } = await u.ok('POST', '/api/chargers', { ...base, password: 'charger pass', provider_password: 'secret' });
+  assert.match((await u.req('PUT', `/api/chargers/${id}`, { ...base, password: '' })).body.error, /provider password first/);
+  await u.ok('PUT', `/api/chargers/${id}`, base); await u.ok('PUT', `/api/chargers/${id}`, { ...base, password: '', provider_password: '' });
+});

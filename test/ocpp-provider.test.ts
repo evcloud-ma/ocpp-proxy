@@ -6,12 +6,12 @@ const app = new App();
 before(() => app.start());
 after(() => app.stop());
 
-async function setup(o: { provider?: Provider; charger?: any; listen?: boolean } = {}) {
+async function setup(o: { provider?: Provider; charger?: any; listen?: boolean; password?: string } = {}) {
   const u = await app.user(), p = o.provider ?? new Provider();
   if (o.listen !== false) await p.listen(); else p.port = await (await import('./lib/harness.ts')).freePort();
-  const { id } = await u.charger({ provider_enabled: true, provider_url: p.url, ...o.charger });
+  const { id } = await u.charger({ provider_enabled: true, provider_url: p.url, password: o.password, ...o.charger });
   const tag = await u.tag('LOCAL');
-  const c = new Charger(app, `${u.name}/CP1`);
+  const c = new Charger(app, `${u.name}/CP1`, { password: o.password });
   const boot = await c.boot();
   return { u, p, id, c, boot, tag };
 }
@@ -265,7 +265,7 @@ test('a charger starting before the app knew it: its stop still reaches the prov
 });
 
 test('provider identity and password, and changing settings while connected', async () => {
-  const { u, p, id, c } = await setup({ charger: { provider_identity: 'MA*EVC 1', provider_password: 'pä55' } });
+  const { u, p, id, c } = await setup({ password: 'charger pass', charger: { provider_identity: 'MA*EVC 1', provider_password: 'pä55' } });
   assert.equal(p.path, '/ocpp/MA*EVC%201');
   assert.equal(Buffer.from(p.auth!.slice(6), 'base64').toString(), 'MA*EVC 1:pä55');
   assert.ok(!JSON.stringify(await u.overview()).includes('pä55'));
