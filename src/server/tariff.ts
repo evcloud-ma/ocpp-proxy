@@ -18,7 +18,8 @@ export interface Tariff {
 }
 /** A known point of the session. `wh` is the energy delivered since the start. */
 export interface Point { t: number; wh: number; idle: boolean }
-export interface CostLine { type: Dimension; volume: number; unit: string; price: number; vat: number; amount: number }
+/** MINIMUM and MAXIMUM lines are what a bound of the tariff adds or takes off. */
+export interface CostLine { type: Dimension | 'MINIMUM' | 'MAXIMUM'; volume: number; unit: string; price: number; vat: number; amount: number }
 export interface Cost { currency: string; lines: CostLine[]; excl_vat: number; vat: number; incl_vat: number; charging_s: number; idle_s: number }
 
 const DAYS = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
@@ -167,12 +168,20 @@ export function computeCost(tariff: Tariff, points: Point[], tz: string): Cost {
   });
   let excl = round(out.reduce((s, l) => s + l.amount, 0));
   let incl = round(excl + out.reduce((s, l) => s + round((l.amount * l.vat) / 100), 0));
-  const bound = (p: Price | undefined, worse: (a: number, b: number) => boolean) => {
+  // The VAT of a bound follows from the rates, never from amounts that were rounded to cents before.
+  const rates = new Set(tariff.elements.flatMap((e) => e.price_components.map((c) => c.vat ?? 0)));
+  let exact = 0, weighted = 0;
+  for (const { c, volume } of lines.values()) { const amount = c.price * (c.type === 'FLAT' ? volume : c.type === 'ENERGY' ? volume / 1000 : volume / 3600); exact += amount; weighted += amount * (c.vat ?? 0); }
+  const rate = rates.size > 1 && exact > 0 ? weighted / exact : [...rates][0] ?? 0;
+  const bound = (type: 'MINIMUM' | 'MAXIMUM', p: Price | undefined, worse: (a: number, b: number) => boolean) => {
     if (!p) return;
-    if (worse(excl, p.excl_vat)) { incl = round(p.incl_vat ?? (excl ? (incl / excl) * p.excl_vat : p.excl_vat)); excl = round(p.excl_vat); }
-    else if (p.incl_vat != null && worse(incl, p.incl_vat)) incl = round(p.incl_vat);
+    if (worse(excl, p.excl_vat)) {
+      const to = round(p.excl_vat), change = round(to - excl);
+      out.push({ type, volume: 1, unit: 'session', price: change, vat: round(rate, 4), amount: change });
+      excl = to; incl = round(p.incl_vat ?? p.excl_vat * (1 + rate / 100));
+    } else if (p.incl_vat != null && worse(incl, p.incl_vat)) incl = round(p.incl_vat);
   };
-  bound(tariff.min_price, (a, b) => a < b);
-  bound(tariff.max_price, (a, b) => a > b);
+  bound('MINIMUM', tariff.min_price, (a, b) => a < b);
+  bound('MAXIMUM', tariff.max_price, (a, b) => a > b);
   return { currency: tariff.currency, lines: out, excl_vat: excl, vat: round(incl - excl), incl_vat: incl, charging_s: Math.round(charging_s), idle_s: Math.round(idle_s) };
 }

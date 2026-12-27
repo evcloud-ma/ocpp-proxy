@@ -49,7 +49,7 @@ export function Sessions({ search, me }: { search: string; me: Any }) {
   );
 }
 
-const LINE: Record<string, string> = { FLAT: 'Session fee', ENERGY: 'Energy', TIME: 'Charging time', PARKING_TIME: 'Idle time' };
+const LINE: Record<string, string> = { FLAT: 'Session fee', ENERGY: 'Energy', TIME: 'Charging time', PARKING_TIME: 'Idle time', MINIMUM: 'Up to the minimum price', MAXIMUM: 'Down to the maximum price' };
 const wattHours = (v: string) => { const n = Number(v.trim().replace(',', '.')); return v.trim() && Number.isFinite(n) && n >= 0 ? n : null; };
 /** Settles an ended session: which readings count, and from which meter value to which. */
 function Review({ s, done }: { s: Any; done: () => void }) {
@@ -103,7 +103,7 @@ export function Session({ id }: { id: number }) {
       <dl class="facts"><div><dt>Tag</dt><dd>{tagName(s)}</dd></div><div><dt>Handled by</dt><dd>{s.route === 'local' ? 'This app' : 'Provider'}<span class="sub">{{ app: 'Started from the dashboard', provider: 'Started remotely by the provider', tap: 'Started at the charger', import: 'Added by hand' }[s.source as string]}</span></dd></div>
         <div><dt>Duration</dt><dd>{span(s.started_at, s.stopped_at)}</dd></div><div><dt>Connector</dt><dd>{s.connector_id}</dd></div><div><dt>Meter</dt><dd class="num">{s.meter_start} to {s.meter_stop ?? s.last_wh ?? '–'} Wh{s.reviewed_at && <span class="sub">Reviewed on {when(s.reviewed_at)}</span>}</dd></div><div><dt>Answer to the tag</dt><dd>{s.auth_status}</dd></div>
         <div><dt>Transaction number</dt><dd class="num">{s.tx_id}{s.provider_tx_id != null && s.provider_tx_id !== s.tx_id && <span class="sub">At the provider: {s.provider_tx_id}</span>}</dd></div><div><dt>Stop reason</dt><dd>{s.stop_reason ?? '–'}</dd></div></dl>
-      {s.cost && <section class="block"><h2>Price{s.active ? ' so far' : ''}</h2><div class="table-wrap" style="max-width:40rem"><table><tbody>{s.cost.lines.map((l: Any) => <tr><th scope="row">{LINE[l.type]}</th><td class="num">{l.type === 'FLAT' ? '' : `${l.volume.toLocaleString('en-GB', { maximumFractionDigits: 3 })} ${l.unit} × ${eur(l.price)}`}</td><td class="amount">{eur(l.amount)}</td></tr>)}
+      {s.cost && <section class="block"><h2>Price{s.active ? ' so far' : ''}</h2><div class="table-wrap" style="max-width:40rem"><table><tbody>{s.cost.lines.map((l: Any) => <tr><th scope="row">{LINE[l.type]}</th><td class="num">{l.unit === 'session' ? '' : `${l.volume.toLocaleString('en-GB', { maximumFractionDigits: 3 })} ${l.unit} × ${eur(l.price)}`}</td><td class="amount">{eur(l.amount)}</td></tr>)}
         <tr><th scope="row">VAT</th><td /><td class="amount">{eur(s.cost.vat)}</td></tr><tr class="total"><th scope="row">Total incl. VAT</th><td /><td class="amount">{eur(s.cost.incl_vat)}</td></tr></tbody></table></div></section>}
       {s.sample_count > 0 && <section class="block"><Readings s={s} title={<h2>Readings</h2>} /></section>}
     </>

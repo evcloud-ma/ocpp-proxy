@@ -119,3 +119,10 @@ test('meter values per phase: current, power and voltage', () => {
   const b = r(v('Current.Import', '16'), v('Voltage', '230'), v('Power.Active.Import', '3680')); assert.deepEqual([b.currents, b.powers, b.volts], [[16, null, null], null, [230, null, null]]);
   const c = r({ value: '5' }); assert.deepEqual([c.currents, c.powers, c.volts], [null, null, null]);
 });
+
+test('a minimum or maximum carries the VAT of the tariff, and the lines add up', () => {
+  const e = (vat: number, ...more: any[]) => [{ price_components: [c('ENERGY', 0.3, { vat }), ...more] }], adds = (r: any) => assert.equal(Math.round(r.lines.reduce((s: number, l: any) => s + l.amount, 0) * 100) / 100, r.excl_vat);
+  for (const kwh of [0, 0.05, 0.1, 0.2, 1]) { const r = cost(t(e(20), { min_price: { excl_vat: 1 } }), pts([0, 0], [1, kwh])); assert.deepEqual([r.excl_vat, r.vat, r.incl_vat], [1, 0.2, 1.2], String(kwh)); adds(r); assert.equal(r.lines.at(-1)!.type, 'MINIMUM'); }
+  const max = cost(t(e(20), { max_price: { excl_vat: 5 } }), pts([0, 0], [1, 40])); assert.deepEqual([max.excl_vat, max.incl_vat], [5, 6]); adds(max);
+  const mixed = cost(t(e(20, c('FLAT', 0.3, { vat: 0 })), { min_price: { excl_vat: 10 } }), pts([0, 0], [1, 1])); assert.deepEqual([mixed.excl_vat, mixed.incl_vat], [10, 11]); adds(mixed);
+});
