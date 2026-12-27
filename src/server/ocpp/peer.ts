@@ -20,6 +20,10 @@ interface Pending { id: string; action: string; text: string; timeout: number; r
 
 // How much one side may have open at a time. OCPP allows one call, so this only stops senders that never wait.
 const MAX_OPEN = 50, MAX_OPEN_SIZE = 2_000_000, MAX_QUEUE = 100, MAX_QUEUE_SIZE = 4_000_000;
+/** The same value without what Postgres cannot store: NUL characters, which some firmware pads its fields with, and broken Unicode. */
+export const storable = (v: any): any => typeof v === 'string' ? v.replaceAll('\u0000', '').toWellFormed()
+  : Array.isArray(v) ? v.map(storable) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [storable(k), storable(x)])) : v;
+const UNSTORABLE = /\u0000|\\u(0000|d[89a-f])/i;
 const isObject = (v: unknown) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** One OCPP-J connection. Keeps at most one unanswered CALL in flight per direction, as OCPP 1.6J requires. */
@@ -110,6 +114,8 @@ export class Peer {
     const id = Array.isArray(m) && (typeof m[1] === 'string' || typeof m[1] === 'number') ? m[1] : null;
     if (id === null) { this.hooks.log('in', 'invalid', null, null, text); return; }
     const key = String(id);
+    // The id stays as it is, because the answer has to repeat it.
+    if (UNSTORABLE.test(text)) for (let i = 2; i < m.length; i++) m[i] = storable(m[i]);
     if (m[0] === 2) {
       if (typeof m[2] !== 'string' || !isObject(m[3] ?? {})) {
         this.hooks.log('in', 'invalid', null, key, text);

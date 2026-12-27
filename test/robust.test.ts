@@ -51,3 +51,10 @@ test('commands do not pile up for a charger that does not answer', async () => {
   const all = await Promise.all(Array.from({ length: 130 }, () => u.req('POST', `/api/chargers/${id}/command`, { action: 'Reset', payload: { type: 'Soft' } }).then((r) => { if (/waiting already/.test(r.body.error)) c.close(); return r; })));
   assert.ok(all.some((r) => /waiting already/.test(r.body.error))); await healthy();
 });
+
+test('fields padded with NUL characters are stored without them', async () => {
+  const { u, c } = await setup(), NUL = '\u0000';
+  assert.equal((await c.call('BootNotification', { ...BOOT, chargePointSerialNumber: 'SN9' + NUL + NUL })).payload.status, 'Accepted');
+  assert.deepEqual((await c.call('StatusNotification', { connectorId: 1, status: 'Faulted', errorCode: 'OtherError', info: 'x' + NUL + '\ud800' })).payload, {});
+  const o = (await u.overview()).chargers[0]; assert.equal(o.serial, 'SN9'); assert.equal(o.connectors[0].info, 'x\ufffd');
+});
