@@ -21,7 +21,13 @@ case "${1:-}" in
   deploy)
     cp compose.yml .env.example "$DIR/"
     cd "$DIR"
-    docker compose exec -T db pg_dump -Fc -U ocpp ocpp > backups/before-deploy.dump.tmp && mv backups/before-deploy.dump.tmp backups/before-deploy.dump
+    # Without a good dump there is no way back, so the deploy stops here. In an "a && b" line, set -e would not notice.
+    if ! docker compose exec -T db pg_dump -Fc -U ocpp ocpp > backups/before-deploy.dump.tmp || [ ! -s backups/before-deploy.dump.tmp ]; then
+      rm -f backups/before-deploy.dump.tmp
+      echo 'The database could not be dumped. Nothing was deployed.'
+      exit 1
+    fi
+    mv backups/before-deploy.dump.tmp backups/before-deploy.dump
     docker tag ocpp-proxy:latest ocpp-proxy:previous
     docker tag ocpp-proxy:ci ocpp-proxy:latest
     if ! docker compose up -d --wait --wait-timeout 180; then
